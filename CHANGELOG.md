@@ -14,3 +14,5 @@
 - Made clipboard URL autofill run on startup and when the URL field receives focus, and enabled it by default.
 - Added a Size column to the download queue showing downloaded / total size for each item.
 - Added a one-click Windows build script and a GitHub Actions workflow for producing `YTDownloader.exe`.
+- Rewrote the README with structured installation, usage, build, development, privacy, and troubleshooting sections.
+- Expanded the README functional descriptions for download modes, queue control, formats, network options, reliability, and interface behavior.

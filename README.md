@@ -1,61 +1,204 @@
 # YT Downloader
 
-A desktop YouTube downloader built with PySide6 and yt-dlp.
+YT Downloader is a desktop application for downloading YouTube videos, playlists, and audio with a clean graphical interface. It is built with **PySide6** and powered by **yt-dlp**, with a focus on queue management, format control, reliability, and everyday usability.
 
-## Features
+## Highlights
 
-- Single videos, playlists, batch imports, and playlist splitting
-- Parallel download queue with pause, resume, retry, cancel, and restore after restart
-- Video quality selection, MP3/M4A/Opus audio extraction, thumbnails, and subtitles
-- SponsorBlock, filename templates, presets, download archive, and rate limiting
-- Proxy and browser/cookies.txt support
-- Optional aria2c transfers
-- Local ffmpeg and Deno installation helpers with SHA-256 verification
-- Multiple themes, font scaling, logs, help, and power actions after the queue finishes
+- Download single videos, playlists, batches, and selected playlist items
+- Manage downloads in a queue with pause, resume, retry, cancel, and restore support
+- See per-item progress, downloaded/total size, speed, and ETA
+- Choose video quality or extract audio as MP3, M4A, or Opus
+- Download subtitles and thumbnails
+- Use SponsorBlock, filename templates, presets, download archives, and rate limits
+- Connect through a proxy or use browser cookies / `cookies.txt` when needed
+- Optionally use aria2c for transfers
+- Install local ffmpeg and Deno helpers with SHA-256 verification
+- Customize the interface with multiple themes and font scaling
+
+## How it works
+
+YT Downloader separates the interface from the download engine. The GUI collects the URL and options, validates the important settings, and sends each job to a background queue. The queue runs yt-dlp with the selected format, subtitle, proxy, cookie, and post-processing options, then reports progress back to the interface.
+
+This design keeps the window responsive while downloads run. If the app is closed with unfinished jobs, those jobs can be restored later instead of being lost.
+
+## Download modes
+
+- **Single video:** paste one video URL, fetch its information if needed, choose a format, and start the download.
+- **Playlist:** fetch the playlist, select the items you want, and download them as one queued job.
+- **Batch input:** add multiple URLs when you need to queue several videos at once.
+- **Audio extraction:** download audio-only output as MP3, M4A, or Opus.
+- **Clipboard autofill:** when enabled, a copied YouTube link can fill the empty URL field on startup or when the field receives focus.
+
+## Queue and job control
+
+The queue is the main control center for active work. Each row shows the job title, status, progress bar, downloaded/total size, speed, ETA, playlist position, and output folder.
+
+Jobs can be paused, resumed, retried, cancelled, removed, renamed, or held for later. Playlist jobs also show the current item so long downloads are easier to follow.
+
+## Formats and post-processing
+
+Before downloading, **Fetch Info** can inspect available formats, subtitles, and playlist entries. This helps you choose quality deliberately instead of relying only on defaults.
+
+Post-processing options include audio conversion, subtitle download, thumbnail handling, SponsorBlock actions, filename templates, presets, download archives, and rate limiting. ffmpeg is used when streams need to be merged or audio needs to be converted.
+
+## Network and access options
+
+Some videos require a signed-in session, age verification, regional access, or a different network route. YT Downloader supports browser cookies, a `cookies.txt` file, and proxy settings for those cases.
+
+Invalid proxy, cookie, and audio settings are rejected early with clear errors instead of silently falling back to unsafe behavior.
+
+## Reliability and safety
+
+The app is designed to fail clearly and recover gracefully:
+
+- Settings and saved jobs are written atomically to reduce corruption risk.
+- Sensitive settings and job files use owner-only permissions on POSIX systems.
+- Helper downloads for ffmpeg and Deno require SHA-256 verification.
+- Pause and cancel requests are checked during post-processing, not only during transfer.
+- Download logs are kept per job for troubleshooting.
+
+## Interface
+
+The interface is built for repeated use: a focused URL area, clear download options, a readable queue, per-job details, logs, settings, help content, themes, and font scaling. The goal is to make common downloads fast while keeping advanced controls available when needed.
+
+## Requirements
+
+- Python 3.10 or newer
+- Internet access for downloading media and installing dependencies
+- ffmpeg for merging streams and converting audio, unless installed from inside the app
+- Deno or Node.js 20+ for the best format coverage on current YouTube pages
 
 ## Run from source
 
+Clone the repository and install the runtime dependencies:
+
 ```bash
+git clone https://github.com/mrbarca22/yt_downloader.git
+cd yt_downloader
 python -m venv .venv
+```
+
+Activate the virtual environment:
+
+```bash
+# Linux / macOS / WSL
 source .venv/bin/activate
+```
+
+```powershell
+# Windows PowerShell
+.venv\Scripts\Activate.ps1
+```
+
+Install dependencies and start the app:
+
+```bash
 pip install -r requirements.txt
 python yt_gui.py
 ```
 
-On Windows PowerShell, activate the virtual environment with:
+## Usage
 
-```powershell
-.venv\Scripts\Activate.ps1
+1. Paste a YouTube video or playlist URL.
+2. Use **Fetch Info** when you want to inspect formats, subtitles, or playlist items before downloading.
+3. Choose the output folder, quality, audio mode, subtitles, and any advanced options you need.
+4. Start the download and monitor it in the queue.
+5. Use the job actions to pause, resume, retry, cancel, rename, or open the destination folder.
+
+For playlists, fetch the playlist first when you want to select specific items or split the work into smaller jobs. For repeated downloads, save your preferred options as a preset.
+
+## Windows executable
+
+PyInstaller does not cross-compile, so the Windows `.exe` must be built on Windows or through a Windows CI runner.
+
+### GitHub Actions
+
+This repository includes a workflow at `.github/workflows/build-windows.yml`.
+
+1. Open the repository on GitHub.
+2. Go to **Actions**.
+3. Select **Build Windows executable**.
+4. Click **Run workflow**.
+5. When the run finishes, download the **YTDownloader-windows** artifact.
+
+The artifact contains `YTDownloader.exe`.
+
+### Local Windows build
+
+On Windows, double-click:
+
+```text
+build_windows.bat
 ```
 
-## Development
+The script creates a build environment, installs dependencies, and writes the executable to:
 
-```bash
-pip install -r requirements-dev.txt
-python -m pytest
-python -m ruff check .
+```text
+dist\YTDownloader.exe
 ```
 
-## Build a Windows executable
-
-PyInstaller does not cross-compile, so build the `.exe` on Windows. The quickest local route is to double-click `build_windows.bat`. A GitHub Actions workflow is also included at `.github/workflows/build-windows.yml` and uploads the executable as an artifact.
-
-Manual build on Windows:
+Manual build:
 
 ```powershell
 pip install -r requirements-dev.txt
 pyinstaller --noconfirm --clean yt_downloader.spec
 ```
 
-The executable is written to `dist/YTDownloader.exe`.
+Python is required to build the executable. After the executable is built, Python is not required to run it.
+
+## Development
+
+Install development dependencies:
+
+```bash
+pip install -r requirements-dev.txt
+```
+
+Run tests and linting:
+
+```bash
+python -m pytest
+python -m ruff check .
+```
+
+## Project structure
+
+```text
+yt_gui.py          Application entry point
+main_window.py     Main window and download workflow
+widgets.py         Queue table and reusable widgets
+dialogs.py         Settings and helper dialogs
+dlqueue.py         Download queue and job lifecycle
+ytcore.py          yt-dlp integration and dependency helpers
+settings.py        Settings, presets storage, and job persistence
+theme.py           Themes and stylesheet generation
+tests/             Automated tests
+```
 
 ## Privacy and responsible use
 
-Download only content you have the right to save. Proxy credentials and cookie settings are stored in the per-user settings file; on POSIX systems the app restricts that file to owner-only permissions. Cookies can grant access to your YouTube session, so protect `cookies.txt` like a password.
+Download only content you have the right to save.
+
+Proxy settings and cookie-related settings are stored in the per-user settings file. On POSIX systems, the app restricts sensitive settings and job files to owner-only permissions. Browser cookies and `cookies.txt` can grant access to a signed-in YouTube session, so treat them like passwords and do not share them.
 
 ## Troubleshooting
 
-- If YouTube asks you to sign in or confirm you are not a bot, configure browser cookies or a `cookies.txt` file in Settings.
-- If merging or audio conversion fails, use **Install ffmpeg** in the app or set a custom ffmpeg path.
-- If some formats are missing, install Deno from the app banner or install Node.js 20+.
-- Check the in-app log viewer for yt-dlp and ffmpeg messages.
+### YouTube asks for sign-in or bot confirmation
+
+Configure browser cookies or a `cookies.txt` file in **Settings**, then retry the download.
+
+### Merging or audio conversion fails
+
+Use **Install ffmpeg** in the app, or set a custom ffmpeg path in Settings.
+
+### Some formats are missing
+
+Install Deno from the app banner or install Node.js 20+, then fetch the video information again.
+
+### A download is slow or incomplete
+
+Check the in-app log viewer for yt-dlp and ffmpeg messages. Large playlists, throttling, proxy quality, and temporary network issues can affect speed and completion.
+
+## License
+
+No license has been selected for this project yet.
