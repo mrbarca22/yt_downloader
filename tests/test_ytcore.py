@@ -197,6 +197,8 @@ class TestFfmpegSpecAndChecksum:
         assert ytcore._parse_sha256_text(manifest, "target.tar.xz") == digest
         assert ytcore._parse_sha256_text(manifest, "missing.tar.xz") is None
         assert ytcore._parse_sha256_text(digest) == digest
+        powershell = f"Algorithm : SHA256\nHash      : {digest.upper()}\nPath      : C:\\deno.zip\n"
+        assert ytcore._parse_sha256_text(powershell) == digest
         assert ytcore._parse_sha256_text("not-a-hash") is None
 
         ok_spec = ytcore.FfmpegSpec(url="https://example.invalid/a.zip", kind="zip", sha256=digest)

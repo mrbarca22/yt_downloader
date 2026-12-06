@@ -313,6 +313,15 @@ def _compute_sha256(path: Path) -> str:
     return h.hexdigest().lower()
 
 
+def _first_sha256_token(text: str) -> str | None:
+    """First standalone 64-hex SHA-256 token in checksum text, if any."""
+    for token in (text or "").replace(":", " ").split():
+        digest = token.strip().strip("*\"'(),;").lower()
+        if len(digest) == 64 and all(c in "0123456789abcdef" for c in digest):
+            return digest
+    return None
+
+
 def _parse_sha256_text(text: str, filename: str | None = None) -> str | None:
     """Extract a 64-hex SHA-256 digest from a single-line or multi-line checksum file."""
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
@@ -320,16 +329,14 @@ def _parse_sha256_text(text: str, filename: str | None = None) -> str | None:
         return None
     if filename:
         for ln in lines:
-            parts = ln.split()
-            if len(parts) >= 2 and parts[-1].lstrip("*") == filename:
-                digest = parts[0].lower()
-                if len(digest) == 64 and all(c in "0123456789abcdef" for c in digest):
+            if filename in ln:
+                digest = _first_sha256_token(ln)
+                if digest is not None:
                     return digest
         return None
-    token = lines[0].split()[0].lower()
-    if len(token) == 64 and all(c in "0123456789abcdef" for c in token):
-        return token
-    return None
+    # Deno's Windows .sha256sum files have historically used PowerShell
+    # Format-List output ("Hash : ABC...") instead of "<hash>  <filename>".
+    return _first_sha256_token(text)
 
 
 def _verify_archive_sha256(

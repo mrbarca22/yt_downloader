@@ -16,3 +16,4 @@
 - Added a one-click Windows build script and a GitHub Actions workflow for producing `YTDownloader.exe`.
 - Rewrote the README with structured installation, usage, build, development, privacy, and troubleshooting sections.
 - Expanded the README functional descriptions for download modes, queue control, formats, network options, reliability, and interface behavior.
+- Fixed Deno checksum parsing for Windows PowerShell-style `.sha256sum` files.
