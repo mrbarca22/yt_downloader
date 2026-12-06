@@ -1,0 +1,16 @@
+# Changelog
+
+## Unreleased
+
+- Hardened settings validation for audio format, naming preset, and cookie browser choices.
+- Restricted settings, jobs, presets, and log files to owner-only permissions on POSIX systems.
+- Made proxy handling fail closed when a proxy URL is malformed or unsupported.
+- Required configured SHA-256 checksums for downloaded helper binaries.
+- Made download output snapshots thread-safe.
+- Added postprocessor cancellation checks for pause/cancel between postprocessing steps.
+- Avoided an extra dependency check when starting a yt-dlp update.
+- Added release documentation and a PyInstaller spec for Windows builds.
+- Polished the main layout, labels, tooltips, empty state, focus styles, and primary-button contrast across themes.
+- Made clipboard URL autofill run on startup and when the URL field receives focus, and enabled it by default.
+- Added a Size column to the download queue showing downloaded / total size for each item.
+- Added a one-click Windows build script and a GitHub Actions workflow for producing `YTDownloader.exe`.

@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+build/
+dist/
+bin/
+downloads/
+*.log
+settings.json
+jobs.json
+presets.json
+download_archive.txt
+cookies.txt
