@@ -1,0 +1,854 @@
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import Qt
+
+import settings
+import ytcore
+from dlqueue import JobStatus
+
+
+@pytest.fixture()
+def make_window(tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(settings, "SETTINGS_FILE", tmp_path / "cfg" / "settings.json")
+    monkeypatch.setattr(settings, "_LEGACY_SETTINGS_FILE", tmp_path / "legacy.json")
+    monkeypatch.setattr(ytcore, "download", lambda url, out, **kw: 0)
+    monkeypatch.setattr(ytcore, "check_dependencies", lambda: ytcore.DependencyStatus(True, "/f", "2026.11.23", []))
+    made = []
+
+    def _make():
+        from main_window import YTDownloaderWindow
+
+        w = YTDownloaderWindow()
+        made.append(w)
+        return w
+
+    yield _make
+    for w in made:
+        w._queue.shutdown(wait=True, cancel_pending=True)
+        w.deleteLater()
+    app.processEvents()
+
+
+def _wait(cond, timeout=3.0):
+    import time
+
+    from PySide6.QtWidgets import QApplication
+
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        QApplication.processEvents()
+        if cond():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_audio_only_state_is_synced_on_startup(make_window):
+    settings.save_settings({**settings.load_settings(), "audio_only": True})
+    w = make_window()
+    assert w._audio_chk.isChecked()
+    assert not w._quality_cb.isEnabled()
+    assert w._audio_fmt_cb.isEnabled()
+
+
+def test_audio_format_stays_selectable_when_not_audio_only(make_window):
+    w = make_window()
+    assert not w._audio_chk.isChecked()
+    assert w._quality_cb.isEnabled()
+    assert w._audio_fmt_cb.isEnabled()
+
+
+def test_playlist_context_is_reset_after_enqueue(make_window):
+    w = make_window()
+    w._playlist_chk.setChecked(True)
+    w._set_items_text("1-3")
+    assert w._enqueue_url("https://youtu.be/abc", clear_inputs=True)
+    assert w._queue.jobs[0].options["playlist"] is True
+    assert not w._playlist_chk.isChecked()
+    assert w._items_input.text() == ""
+    assert w._enqueue_url("https://youtu.be/def", clear_inputs=True)
+    second = w._queue.jobs[1]
+    assert second.options["playlist"] is False and second.options["playlist_items"] is None
+
+
+def test_batch_urls_ignore_ui_playlist_state(make_window):
+    w = make_window()
+    w._playlist_chk.setChecked(True)
+    w._set_items_text("1-3")
+    assert w._enqueue_url("https://youtu.be/one", clear_inputs=False)
+    assert w._enqueue_url("https://www.youtube.com/playlist?list=PL1", clear_inputs=False)
+    single, pl = w._queue.jobs
+    assert single.options["playlist"] is False and single.options["playlist_items"] is None
+    assert pl.options["playlist"] is True
+
+
+def test_clear_finished_removes_jobs_and_counters(make_window, monkeypatch):
+    monkeypatch.setattr(ytcore, "download", lambda url, out, **kw: 1)
+    w = make_window()
+    assert w._enqueue_url("https://youtu.be/x", clear_inputs=True)
+    job = w._queue.jobs[0]
+    assert _wait(lambda: job.status is JobStatus.FAILED)
+    w._clear_finished()
+    assert w._queue.jobs == [] and len(w._queue_table) == 0
+    w._retry_failed()  # must not resurrect cleared jobs
+    assert w._queue.jobs == []
+    assert "Failed: 0" in w._summary_lbl.text()
+
+
+def _blocking_download(monkeypatch):
+    import threading
+
+    release = threading.Event()
+    monkeypatch.setattr(ytcore, "download", lambda url, out, **kw: (release.wait(5), 0)[1])
+    return release
+
+
+def test_workers_change_while_busy_is_deferred_then_applied(make_window, monkeypatch):
+    release = _blocking_download(monkeypatch)
+    w = make_window()
+    assert w._enqueue_url("https://youtu.be/a", clear_inputs=True)
+    job = w._queue.jobs[0]
+    assert _wait(lambda: job.status is JobStatus.RUNNING)
+    w._workers_spin.setValue(5)
+    assert w._queue.workers == 3  # not swapped under running jobs
+    assert "finish" in w._info_banner.text()
+    release.set()
+    assert _wait(lambda: w._queue.workers == 5)
+    assert w._pending_workers is None
+    assert [j.id for j in w._queue.jobs] == [job.id]  # history carried over
+
+
+def test_workers_change_when_idle_applies_immediately(make_window):
+    w = make_window()
+    w._workers_spin.setValue(6)
+    assert w._queue.workers == 6
+
+
+def test_quality_label_has_no_question_mark_when_size_unknown(make_window):
+    w = make_window()
+    info = ytcore.MediaInfo(
+        title="t", uploader=None, is_playlist=False, count=1,
+        qualities=[ytcore.Quality(1080, 30, 123456), ytcore.Quality(720, 30, None)],
+    )
+    w._on_info_loaded("https://youtu.be/q", info)
+    items = [w._quality_cb.itemText(i) for i in range(w._quality_cb.count())]
+    assert "720p" in items
+    assert any(t.startswith("1080p  (~") and "KB" in t for t in items)
+    assert not any("?" in t for t in items)
+
+
+def test_dense_selection_is_mapped_to_source_positions(make_window):
+    w = make_window()
+    url = "https://www.youtube.com/playlist?list=PL"
+    def mk(i, s):
+        return ytcore.PlaylistItem(i, f"t{i}", f"https://x/{i}", None, s)
+
+    w._fetched_url = url
+    w._fetched_info = ytcore.MediaInfo(
+        title="pl", uploader=None, is_playlist=True, count=3, qualities=[],
+        entries=[mk(1, 2), mk(2, 3), mk(3, 5)],
+    )
+    assert w._to_source_items("1-2", url, True) == "2-3"
+    assert w._to_source_items("3", url, True) == "5"
+    assert w._to_source_items("1,3", url, True) == "2,5"
+    assert w._to_source_items(None, url, True) is None
+    assert w._to_source_items("1-2", "https://other", True) == "1-2"  # different URL: untouched
+    # no gaps -> identical numbering, spec untouched
+    w._fetched_info = ytcore.MediaInfo(
+        title="pl", uploader=None, is_playlist=True, count=2, qualities=[],
+        entries=[mk(1, 1), mk(2, 2)],
+    )
+    assert w._to_source_items("2", url, True) == "2"
+
+
+def test_update_button_hidden_in_frozen_build(make_window, monkeypatch):
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    w = make_window()
+    assert w._update_btn.isHidden()
+
+
+def test_update_button_visible_when_not_frozen(make_window, monkeypatch):
+    monkeypatch.delattr("sys.frozen", raising=False)
+    w = make_window()
+    assert not w._update_btn.isHidden()
+
+
+def test_wait_for_workers_times_out_on_stuck_download(make_window, monkeypatch):
+    release = _blocking_download(monkeypatch)
+    w = make_window()
+    assert w._enqueue_url("https://youtu.be/a", clear_inputs=True)
+    job = w._queue.jobs[0]
+    assert _wait(lambda: job.status is JobStatus.RUNNING)
+    assert w.wait_for_workers(0.15) is False
+    release.set()
+    assert w.wait_for_workers(3.0) is True
+
+
+
+
+def test_settings_dialog_values_and_reset_cover_all_keys(make_window):
+    import settings
+    from dialogs import SettingsDialog
+
+    w = make_window()
+    dlg = SettingsDialog(w, dict(w._settings), lambda *_: None)
+    vals = dlg.values()
+    # audio_only lives only on the main window; clear_archive is a one-shot action, not a setting.
+    assert set(vals) - {"clear_archive"} == set(settings.default_settings()) - {"audio_only"}
+    assert vals["clear_archive"] is False
+    for key, (_get, setter) in dlg._bindings().items():
+        setter(settings.default_settings()[key])
+    assert dlg.values()["workers"] == settings.default_settings()["workers"]
+
+
+def test_unfinished_jobs_survive_restart(make_window, monkeypatch):
+    import threading
+
+    import settings
+
+    gate = threading.Event()
+    monkeypatch.setattr(ytcore, "download", lambda url, out, **kw: gate.wait(5) and 0)
+    from PySide6.QtWidgets import QMessageBox
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    w = make_window()
+    w._queue.add("https://example.com/v1", "out")
+    w.close()
+    gate.set()
+    assert any(j["url"] == "https://example.com/v1" for j in settings.load_jobs())
+    w2 = make_window()
+    assert [j.status for j in w2._queue.jobs] == [JobStatus.PAUSED]
+
+
+def test_status_cell_follows_theme(make_window):
+    w = make_window()
+    assert w._enqueue_url("https://youtu.be/a", clear_inputs=True)
+    job = w._queue.jobs[0]
+    assert _wait(lambda: job.status is JobStatus.DONE)
+    table = w._queue_table
+    row = table._rows[job.id]
+    # The worker flips the status before the (queued) signal repaints the row, so wait for the row.
+    assert _wait(lambda: "COMPLETED" in row.text(2))
+    assert "✓" in row.text(2)
+    w._apply_appearance("dark", 0, persist=False)
+    dark_fg = row.foreground(2).color().name()
+    w._apply_appearance("light", 0, persist=False)
+    assert row.foreground(2).color().name() != dark_fg
+
+
+def test_queue_table_rows_title_and_progress(make_window):
+    from dlqueue import Job
+
+    w = make_window()
+    table = w._queue_table
+    assert len(table) == 0 and not table._empty.isHidden()
+    job = Job(id=990, url="u", output_dir="out", label="My Course")
+    job.status, job.index, job.total, job.progress = JobStatus.RUNNING, 3, 5, 42.5
+    job.downloaded_bytes, job.total_bytes = 512, 2048
+    job.title = job.item_title = "Helping Verbs"
+    table.update_from_job(job)
+    row = table._rows[990]
+    assert len(table) == 1 and table._empty.isHidden()
+    assert row.text(1) == "My Course  ▸  Helping Verbs"
+    assert row.text(4) == "512 B / 2.0 KB"
+    assert row.text(7) == "3/5"
+    assert row.data(3, Qt.ItemDataRole.UserRole + 1) == 42.5
+    table.remove_jobs([990])
+    assert len(table) == 0 and not table._empty.isHidden()
+
+
+def test_playlist_summary_and_details():
+    from dlqueue import Job
+    from widgets import job_details, playlist_summary
+
+    job = Job(id=991, url="u", output_dir="out")
+    assert playlist_summary(job) == ""  # single video
+    job.status, job.index, job.total = JobStatus.RUNNING, 2, 5
+    assert playlist_summary(job) == "Downloading item 2 of 5  •  1 done  •  3 left"
+    job.title = job.item_title = "Helping Verbs"
+    assert playlist_summary(job).endswith("\n▶  Helping Verbs")
+    job.status = JobStatus.DONE
+    assert "All 5 items" in playlist_summary(job)
+    assert job_details(job) == "Folder: out"
+    job.error = "boom"
+    assert job_details(job) == "Error: boom"
+
+
+def test_overall_bar_and_options_toggle(make_window):
+    w = make_window()
+    assert w._overall_bar.format() == "No downloads"
+    assert w._opts_toggle.isChecked() and not w._opt_card.isHidden()
+    w._opts_toggle.setChecked(False)
+    assert w._opt_card.isHidden()
+
+
+def test_looks_like_url():
+    from main_window import looks_like_url
+
+    assert looks_like_url("https://youtu.be/abc") and looks_like_url("  http://example.com/x  ")
+    assert not looks_like_url("hello world") and not looks_like_url("https://a b.com")
+    assert not looks_like_url("https://") and not looks_like_url("ftp://example.com/x")
+
+
+def test_extract_clipboard_url_finds_link_inside_text():
+    from main_window import extract_clipboard_url
+
+    assert extract_clipboard_url("watch this https://youtu.be/abc.") == "https://youtu.be/abc"
+    assert extract_clipboard_url("no link here") == ""
+
+
+def test_clipboard_autofill_only_when_enabled_and_box_empty(make_window):
+    from PySide6.QtWidgets import QApplication
+
+    w = make_window()
+    w._settings["clipboard_autofill"] = False
+    QApplication.clipboard().setText("https://youtu.be/clip1")
+    w._autofill_from_clipboard()
+    assert w._url_input.text() == ""
+    w._settings["clipboard_autofill"] = True
+    w._autofill_from_clipboard()
+    assert w._url_input.text() == "https://youtu.be/clip1"
+    w._url_input.setText("https://youtu.be/typed")
+    QApplication.clipboard().setText("https://youtu.be/clip2")
+    w._autofill_from_clipboard()
+    assert w._url_input.text() == "https://youtu.be/typed"  # never overwrites what is there
+    w._url_input.clear()
+    w._autofill_from_clipboard()
+    assert w._url_input.text() == "https://youtu.be/clip2"
+    w._url_input.clear()
+    w._autofill_from_clipboard()
+    assert w._url_input.text() == ""  # the same link is not offered twice
+
+
+def test_set_file_name_from_the_queue(make_window, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+    gate = __import__("threading").Event()
+    monkeypatch.setattr(ytcore, "download", lambda url, out, **kw: gate.wait(5) and 0)
+    # A modal box would block forever offscreen, so fail the test instead of hanging it.
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: pytest.fail("unexpected dialog")))
+    settings.save_settings({**settings.load_settings(), "workers": 1})  # 2nd job must stay PENDING
+    w = make_window()
+    first = w._queue.add("https://example.com/a", "out")
+    second = w._queue.add("https://example.com/b", "out")
+    assert _wait(lambda: first.status is JobStatus.RUNNING)
+    w._queue_table.update_from_job(second)
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("My Video", True)))
+    w._rename_job(second.id)
+    assert second.options["custom_filename"] == "My Video"
+    from widgets import job_details
+
+    assert "File name: My Video" in job_details(second)
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("", True)))
+    w._rename_job(second.id)
+    assert "custom_filename" not in second.options
+    gate.set()
+
+
+def test_power_action_runs_once_after_the_queue_finishes(make_window, monkeypatch):
+    import power
+
+    calls: list[str] = []
+    monkeypatch.setattr(power, "run", lambda action: (calls.append(action) or (True, "")))
+    w = make_window()
+    monkeypatch.setattr(w, "_confirm_power_action", lambda action: True)
+    idx = w._after_cb.findData(power.SHUTDOWN)
+    if idx < 0:
+        pytest.skip("shutdown is not offered on this system")
+    w._after_cb.setCurrentIndex(idx)
+    assert w._enqueue_url("https://youtu.be/a", clear_inputs=True)
+    assert _wait(lambda: w._queue.jobs[0].status is JobStatus.DONE)
+    assert _wait(lambda: calls == [power.SHUTDOWN])
+    assert _wait(lambda: w._after_cb.currentData() == power.NONE)  # one-shot
+
+
+def test_power_action_cancelled_does_nothing(make_window, monkeypatch):
+    import power
+
+    calls: list[str] = []
+    monkeypatch.setattr(power, "run", lambda action: (calls.append(action) or (True, "")))
+    w = make_window()
+    monkeypatch.setattr(w, "_confirm_power_action", lambda action: False)
+    idx = w._after_cb.findData(power.SLEEP)
+    if idx < 0:
+        pytest.skip("sleep is not offered on this system")
+    w._after_cb.setCurrentIndex(idx)
+    assert w._enqueue_url("https://youtu.be/a", clear_inputs=True)
+    assert _wait(lambda: w._queue.jobs[0].status is JobStatus.DONE)
+    assert _wait(lambda: w._after_cb.currentData() == power.NONE)
+    assert calls == []
+
+
+def test_page_scrolls_instead_of_forcing_the_window_taller(make_window):
+    from PySide6.QtWidgets import QScrollArea
+
+    w = make_window()
+    assert isinstance(w.centralWidget(), QScrollArea)
+    assert w.minimumHeight() <= 480  # no longer stretched past the screen to fit every row
+
+
+def test_playlist_list_is_large_and_grows(make_window):
+    w = make_window()
+    lst = w._playlist_card._list
+    assert lst.minimumHeight() >= 240
+    assert lst.maximumHeight() > 10_000  # the old 260px cap is gone, so it grows when maximised
+
+
+def test_wide_window_puts_playlist_and_queue_side_by_side(make_window):
+    w = make_window()
+    w.resize(w.WIDE_MIN_WIDTH + 200, 900)
+    w._wide = None
+    w._apply_wide_layout()
+    grid = w._body_grid
+    assert grid.getItemPosition(grid.indexOf(w._playlist_card))[:2] == (0, 0)
+    assert grid.getItemPosition(grid.indexOf(w._queue_card))[:2] == (0, 1)
+    w.resize(900, 900)
+    w._apply_wide_layout()
+    assert grid.getItemPosition(grid.indexOf(w._queue_card))[:2] == (1, 0)
+
+
+def test_empty_playlist_slot_does_not_reserve_space(make_window):
+    w = make_window()
+    grid = w._body_grid
+    for width, wide in ((w.WIDE_MIN_WIDTH + 200, True), (900, False)):
+        w.resize(width, 900)
+        w._wide = None
+        w._apply_wide_layout()
+        w._playlist_card.hide()
+        w._apply_body_stretch()
+        slot = grid.columnStretch(0) if wide else grid.rowStretch(0)
+        assert slot == 0  # nothing loaded: the queue takes the whole page
+        w._playlist_card.show()
+        w._apply_body_stretch()
+        assert (grid.columnStretch(0) if wide else grid.rowStretch(0)) > 0
+
+
+def test_playlist_buttons_sit_in_one_row_below_the_title(make_window):
+    from PySide6.QtWidgets import QPushButton
+
+    w = make_window()
+    card = w._playlist_card
+    card.set_items("A very long playlist title " * 8, [])
+    card.resize(700, 400)
+    card.show()
+    _wait(lambda: False, timeout=0.1)
+    ys = {b.mapTo(card, b.rect().topLeft()).y() for b in (card._all_btn, card._none_btn, card._inv_btn)}
+    assert len(ys) == 1  # Select All / None / Invert share one row
+    assert card._title_lbl.text().endswith("…") or card._title_lbl.toolTip().startswith("Playlist Items")
+    assert isinstance(card._queue_sel_btn, QPushButton)
+
+
+def _fake_playlist(n):
+    return [ytcore.PlaylistItem(i, f"video {i}", f"https://x/{i}", 60) for i in range(1, n + 1)]
+
+
+def test_card_marks_queued_items_and_never_selects_them_again(make_window):
+    w = make_window()
+    card = w._playlist_card
+    card.set_items("pl", _fake_playlist(5))
+    card.select_none()
+    card._list.item(0).setCheckState(Qt.CheckState.Checked)
+    card._list.item(1).setCheckState(Qt.CheckState.Checked)
+    assert card.selected_indices() == [1, 2]
+    card.mark_queued([1, 2])
+    assert card.queued_count == 2
+    assert card.selected_indices() == []
+    card.select_all()
+    assert card.selected_indices() == [3, 4, 5]  # queued rows are skipped
+    card.apply_spec("1-5")
+    assert card.selected_indices() == [3, 4, 5]
+    assert "2 queued" in card._count_lbl.text()
+    card.set_items("other", _fake_playlist(3))
+    assert card.queued_count == 0  # a new playlist starts clean
+
+
+def test_playlist_stays_open_after_queueing_so_more_items_can_follow(make_window):
+    w = make_window()
+    url = "https://www.youtube.com/playlist?list=PL1"
+    w._url_input.setText(url)
+    w._fetched_url = url
+    w._playlist_chk.setChecked(True)
+    card = w._playlist_card
+    card.set_items("pl", _fake_playlist(5))
+    card.show()
+    card.select_none()
+    card._list.item(0).setCheckState(Qt.CheckState.Checked)
+    card._list.item(1).setCheckState(Qt.CheckState.Checked)
+    assert w._enqueue_url(url, clear_inputs=True)
+    assert w._queue.jobs[0].options["playlist_items"] == "1-2"
+    assert not card.isHidden() and card.total == 5  # still there
+    assert w._url_input.text() == url and w._playlist_chk.isChecked()
+    assert card.queued_count == 2
+    card.select_all()
+    assert w._enqueue_url(url, clear_inputs=True)
+    assert w._queue.jobs[1].options["playlist_items"] == "3-5"
+    assert card.queued_count == 5
+
+
+def test_closing_the_playlist_resets_the_context(make_window):
+    w = make_window()
+    card = w._playlist_card
+    card.set_items("pl", _fake_playlist(3))
+    card.show()
+    w._playlist_chk.setChecked(True)
+    card._close_btn.click()
+    assert card.isHidden() and card.total == 0
+    assert not w._playlist_chk.isChecked() and w._fetched_url == ""
+
+
+def _info_with_subs():
+    return ytcore.MediaInfo(
+        title="T",
+        uploader=None,
+        is_playlist=False,
+        count=1,
+        qualities=[ytcore.Quality(1080), ytcore.Quality(480)],
+        subtitles=[ytcore.SubtitleTrack("en", "English")],
+    )
+
+
+def _paused_job(w, **options):
+    """A paused job in the queue and table: deterministic, never runs, still editable."""
+    from dlqueue import Job
+
+    job = Job.from_dict({"url": "https://x/v", "output_dir": "out", "options": options})  # restored = PAUSED
+    w._queue.adopt_jobs([job])
+    w._queue_table.update_from_job(job)
+    return job
+
+
+def test_job_options_dialog_changes_a_jobs_quality_and_subtitles(make_window, monkeypatch):
+    import dialogs
+    from widgets import job_details
+
+    w = make_window()
+    job = _paused_job(w, max_height=1080)
+    info = _info_with_subs()
+    w._job_info[job.id] = info
+    shown = {}
+
+    class FakeDialog:
+        def __init__(self, parent, title, options, info, note="", loading=False):
+            shown.update(options=options, loading=loading)
+
+        def set_info(self, info, note=""):
+            shown.update(info=info, note=note)
+
+        def exec(self):
+            return dialogs.QDialog.DialogCode.Accepted
+
+        def values(self):
+            return {
+                "audio_only": False,
+                "audio_format": "mp3",
+                "max_height": 480,
+                "subtitles": True,
+                "sub_langs": "en",
+                "auto_subtitles": False,
+            }
+
+    monkeypatch.setattr("main_window.JobOptionsDialog", FakeDialog)
+    w._edit_job_options(job.id)
+    # opened at once ("loading"), then filled with the cached info
+    assert shown["loading"] is True and shown["info"] is info and shown["options"]["max_height"] == 1080
+    assert job.options["max_height"] == 480 and job.options["sub_langs"] == "en"
+    text = job_details(job)
+    assert "Up to 480p" in text and "Subtitles: en" in text
+
+
+def test_cancelled_job_options_dialog_changes_nothing(make_window, monkeypatch):
+    import dialogs
+
+    w = make_window()
+    job = _paused_job(w, max_height=1080)
+    w._job_info[job.id] = _info_with_subs()
+
+    class FakeDialog:
+        def __init__(self, *a, **k):
+            pass
+
+        def set_info(self, info, note=""):
+            pass
+
+        def exec(self):
+            return dialogs.QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr("main_window.JobOptionsDialog", FakeDialog)
+    w._edit_job_options(job.id)
+    assert job.options["max_height"] == 1080
+
+
+def test_job_options_refused_for_finished_jobs(make_window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    w = make_window()
+    job = w._queue.add("https://x/v", "out")
+    w._queue_table.update_from_job(job)
+    assert _wait(lambda: job.status is JobStatus.DONE)
+    seen = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: seen.append(a[2]))
+    w._edit_job_options(job.id)
+    assert seen and "can't change" in seen[0]
+
+
+def _async_fake_dialog(monkeypatch, got):
+    """A stand-in dialog whose exec() waits until the background lookup has filled it in."""
+    import dialogs
+
+    class FakeDialog:
+        def __init__(self, parent, title, options, info, note="", loading=False):
+            got["loading"] = loading
+            self.filled = False
+
+        def set_info(self, info, note=""):
+            got.update(info=info, note=note)
+            self.filled = True
+
+        def exec(self):
+            got["filled"] = _wait(lambda: self.filled)
+            return dialogs.QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr("main_window.JobOptionsDialog", FakeDialog)
+
+
+def test_job_options_dialog_opens_at_once_and_is_filled_when_the_lookup_ends(make_window, monkeypatch):
+    w = make_window()
+    job = _paused_job(w)
+    info = ytcore.MediaInfo(title="T", uploader=None, is_playlist=False, count=1, qualities=[])
+    monkeypatch.setattr(ytcore, "fetch_info", lambda url, **kw: info)
+    got: dict = {}
+    _async_fake_dialog(monkeypatch, got)
+    w._edit_job_options(job.id)
+    assert got["loading"] is True and got["filled"] is True
+    assert got["info"] is info and got["note"] == ""
+    assert w._job_info[job.id] is info and job.id not in w._job_info_pending
+
+
+def test_job_options_lookup_failure_still_fills_the_dialog_with_a_note(make_window, monkeypatch):
+    w = make_window()
+    job = _paused_job(w)
+
+    def boom(url, **kw):
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(ytcore, "fetch_info", boom)
+    got: dict = {}
+    _async_fake_dialog(monkeypatch, got)
+    w._edit_job_options(job.id)
+    assert got["filled"] is True and got["info"] is None and "offline" in got["note"]
+    assert job.id not in w._job_info and job.id not in w._job_info_pending
+
+
+def test_enqueue_keeps_the_fetched_info_for_the_job_and_removal_forgets_it(make_window):
+    w = make_window()
+    info = _info_with_subs()
+    w._fetched_info, w._fetched_url = info, "https://youtu.be/a"
+    w._url_input.setText("https://youtu.be/a")
+    assert w._enqueue_url("https://youtu.be/a", clear_inputs=True)
+    job = w._queue.jobs[0]
+    assert w._job_info[job.id] is info
+    assert _wait(lambda: job.status is JobStatus.DONE)
+    w._clear_finished()
+    assert job.id not in w._job_info
+
+
+def _playlist_info(n=3):
+    return ytcore.MediaInfo(
+        title="Course",
+        uploader=None,
+        is_playlist=True,
+        count=n,
+        qualities=[],
+        entries=[ytcore.PlaylistItem(i, f"V{i}", f"https://x/{i}") for i in range(1, n + 1)],
+    )
+
+
+def test_split_playlist_replaces_the_job_with_one_job_per_video(make_window, monkeypatch):
+    w = make_window()
+    monkeypatch.setattr(ytcore, "download", lambda url, out, **kw: (_ for _ in ()).throw(RuntimeError("x")))
+    job = _paused_job(w, playlist=True, max_height=720)
+    w._job_info[job.id] = _playlist_info()
+    w._split_playlist(job.id)
+    assert job.id not in w._queue_table and job.id not in w._job_info
+    jobs = [j for j in w._queue.jobs if j.id != job.id]
+    assert [j.url for j in jobs] == ["https://x/1", "https://x/2", "https://x/3"]
+    assert all(j.options["playlist"] is False and j.options["max_height"] == 720 for j in jobs)
+    assert [j.options["filename_prefix"] for j in jobs] == ["01 - ", "02 - ", "03 - "]
+    assert all(j.id in w._queue_table for j in jobs)
+
+
+def test_split_playlist_fetches_entries_when_not_cached(make_window, monkeypatch):
+    w = make_window()
+    job = _paused_job(w, playlist=True)
+    calls = []
+
+    def fake_fetch(url, **kw):
+        calls.append(kw.get("playlist"))
+        return _playlist_info(2)
+
+    monkeypatch.setattr(ytcore, "fetch_info", fake_fetch)
+    w._split_playlist(job.id)
+    assert _wait(lambda: job.id not in w._queue_table)
+    assert calls == [True]
+    assert len([j for j in w._queue.jobs if j.url.startswith("https://x/")]) == 2
+
+
+def test_split_playlist_failure_keeps_the_job(make_window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    w = make_window()
+    job = _paused_job(w, playlist=True)
+    seen = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: seen.append(a[2]))
+
+    def boom(url, **kw):
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(ytcore, "fetch_info", boom)
+    w._split_playlist(job.id)
+    assert _wait(lambda: bool(seen))
+    assert "offline" in seen[0] and job.id in w._queue_table
+
+
+def test_split_ignores_single_video_jobs_and_declined_large_splits(make_window, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    w = make_window()
+    single = _paused_job(w)
+    w._split_playlist(single.id)
+    assert single.id in w._queue_table and not w._job_info_pending
+
+    big = _paused_job(w, playlist=True)
+    w._job_info[big.id] = _playlist_info(30)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
+    w._split_playlist(big.id)
+    assert big.id in w._queue_table and len(w._queue.jobs) == 2
+
+
+def test_hold_and_release_from_the_queue_and_counters(make_window, monkeypatch):
+    w = make_window()
+    job = _paused_job(w)
+    w._hold_job(job.id)
+    assert job.status is JobStatus.HELD
+    assert _wait(lambda: "SKIPPED" in w._queue_table._rows[job.id].text(2))
+    assert "Skipped: 1" in w._summary_lbl.text()
+    assert w._overall_bar.format() == "No downloads"  # skipped jobs aren't part of the overall progress
+    w._release_job(job.id)
+    assert _wait(lambda: job.status is JobStatus.DONE)
+    assert "Skipped" not in w._summary_lbl.text()
+
+
+def test_held_jobs_do_not_block_the_power_action(make_window):
+    w = make_window()
+    job = _paused_job(w)
+    w._hold_job(job.id)
+    c = w._queue.counts()
+    assert c[JobStatus.HELD] == 1 and not c[JobStatus.RUNNING] and not c[JobStatus.PENDING]
+
+
+def test_held_job_survives_a_restart_as_held(make_window):
+    import settings
+
+    w = make_window()
+    job = _paused_job(w)
+    w._hold_job(job.id)
+    settings.save_jobs(w._queue.unfinished_snapshot())
+    w2 = make_window()
+    assert [j.status for j in w2._queue.jobs] == [JobStatus.HELD]
+
+
+def test_status_styles_cover_every_status():
+    from theme import progress_fill, status_style
+
+    for status in JobStatus:
+        for theme in ("dark", "light"):
+            assert len(status_style(status, theme)) == 3
+        assert progress_fill(status).startswith("#")
+
+
+def test_action_bar_follows_the_selected_download(make_window):
+    from dlqueue import Job
+    from widgets import JobActionBar
+
+    w = make_window()
+    table = w._queue_table
+    bar = w._action_bar
+    assert isinstance(bar, JobActionBar)
+    assert not any(b.isEnabled() for b in bar._buttons)  # nothing selected yet
+
+    job = Job(id=980, url="https://x/v", output_dir="out")
+    job.status = JobStatus.PAUSED
+    table.update_from_job(job)
+    assert table.selected_job_ids() == [980]  # the first row is selected for you
+    labels = {b.text(): b.isEnabled() for b in bar._buttons}
+    assert labels["Resume"] and labels["Cancel"] and labels["Quality / Subtitles..."]
+    assert labels["File Name..."] and labels["Do Not Download"] and labels["Remove"]
+    assert not labels["Retry"] and not labels["Split Playlist"]
+
+    job.status = JobStatus.HELD
+    table.update_from_job(job)
+    assert any(b.text() == "Make Downloadable" and b.isEnabled() for b in bar._buttons)
+
+    job.status = JobStatus.RUNNING
+    table.update_from_job(job)
+    labels = {b.text(): b.isEnabled() for b in bar._buttons}
+    assert labels["Pause"] and not labels["Quality / Subtitles..."] and not labels["Remove"]
+
+
+def test_action_bar_button_fires_the_same_signal_as_the_menu(make_window):
+    from dlqueue import Job
+
+    w = make_window()
+    table = w._queue_table
+    job = Job(id=981, url="https://x/v", output_dir="out")
+    job.status = JobStatus.PAUSED
+    table.update_from_job(job)
+    seen: list[int] = []
+    # The window's own slot would open a real (modal) dialog and block the test run, so replace it.
+    table.options_requested.disconnect()
+    table.options_requested.connect(seen.append)
+    next(b for b in w._action_bar._buttons if b.text() == "Quality / Subtitles...").click()
+    assert seen == [981]
+    assert "options" in table.actions_for([job])
+
+
+def test_split_button_only_for_playlist_downloads(make_window):
+    from dlqueue import Job
+
+    w = make_window()
+    job = Job(id=982, url="https://x/p", output_dir="out", options={"playlist": True})
+    job.status = JobStatus.PAUSED
+    w._queue_table.update_from_job(job)
+    labels = {b.text(): b.isEnabled() for b in w._action_bar._buttons}
+    assert labels["Split Playlist"] and not labels["File Name..."]
+
+
+def test_options_are_split_into_tabs(make_window):
+    w = make_window()
+    tabs = w._opt_tabs
+    assert [tabs.tabText(i) for i in range(tabs.count())] == ["Basic", "Advanced"]
+    assert tabs.widget(0).isAncestorOf(w._quality_cb)
+    assert tabs.widget(1).isAncestorOf(w._clip_start_input)
+
+
+def test_every_dialog_setting_is_copied_back_after_saving(make_window):
+    """Regression: use_aria2c / aria2c_connections were edited in the dialog but never applied."""
+    import main_window
+    from dialogs import SettingsDialog
+
+    w = make_window()
+    dlg = SettingsDialog(w, dict(w._settings), lambda *_: None)
+    handled_elsewhere = {
+        "theme", "font_scale", "output_dir", "workers", "audio_format", "save_thumbnail",
+        "embed_thumbnail", "subtitles_en", "subtitles_fa", "sponsorblock_remove", "clear_archive",
+    }
+    assert set(dlg.values()) - handled_elsewhere == set(main_window._DIALOG_ONLY_KEYS)
