@@ -55,6 +55,13 @@ def test_socket_timeout_is_set(tmp_path):
     assert ytcore.build_options(tmp_path)["socket_timeout"] == 30
 
 
+def test_manual_format_selector_is_used_and_validated(tmp_path):
+    assert ytcore.build_options(tmp_path, manual_format="137+bestaudio/best")["format"] == "137+bestaudio/best"
+    assert ytcore.build_options(tmp_path, audio_only=True, manual_format="137")["format"] == "bestaudio/best"
+    with pytest.raises(ValueError):
+        ytcore.build_options(tmp_path, manual_format="137; rm")
+
+
 def test_kill_child_processes_stops_children():
     import subprocess
     import sys

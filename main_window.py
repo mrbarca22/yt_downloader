@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QProcess, Qt, QTimer, QUrl, Signal
@@ -46,8 +47,10 @@ from settings import (
     SETTINGS_FILE,
     clear_archive_file,
     load_jobs,
+    load_playlist_selection,
     load_settings,
     save_jobs,
+    save_playlist_selection,
     save_settings,
     validate_settings,
 )
@@ -96,7 +99,7 @@ _DIALOG_ONLY_KEYS = (
     "cookies_from_browser", "cookies_file", "use_archive", "archive_file", "ratelimit_kbps",
     "sponsorblock_action", "sponsorblock_categories", "clipboard_autofill",
     "playlist_index_pad", "playlist_subfolder", "no_mtime",
-    "use_aria2c", "aria2c_connections", "ffmpeg_path",
+    "use_aria2c", "aria2c_connections", "ffmpeg_path", "fetch_workers",
 )
 
 
@@ -174,6 +177,8 @@ class YTDownloaderWindow(QMainWindow):
 
         workers_init = max(1, min(8, int(self._settings.get("workers", 3))))
         self._queue = DownloadQueue(workers=workers_init, on_update=lambda j: self.job_updated.emit(j.id))
+        fetch_workers = max(1, min(6, int(self._settings.get("fetch_workers", 2))))
+        self._fetch_pool = ThreadPoolExecutor(max_workers=fetch_workers, thread_name_prefix="ytdl-info")
 
         self.job_updated.connect(self._on_job_updated)
         self.info_loaded.connect(self._on_info_loaded)
@@ -478,8 +483,8 @@ class YTDownloaderWindow(QMainWindow):
         url_row.setSpacing(10)
 
         self._url_input = QLineEdit()
-        self._url_input.setPlaceholderText("Paste a YouTube video or playlist URL")
-        self._url_input.setAccessibleName("YouTube URL")
+        self._url_input.setPlaceholderText("Paste a video, playlist, or album URL")
+        self._url_input.setAccessibleName("Media URL")
         self._url_input.installEventFilter(self)
         self._url_input.returnPressed.connect(self._add_download)
         url_row.addWidget(self._url_input, 1)
@@ -605,6 +610,12 @@ class YTDownloaderWindow(QMainWindow):
         self._quality_cb.setMinimumWidth(195)
         mid_row.addWidget(self._pair(QLabel("Quality:"), self._quality_cb))
 
+        self._format_cb = AutoCloseComboBox()
+        self._format_cb.setMinimumWidth(230)
+        self._format_cb.setToolTip("Optional exact format from Fetch Info; Auto uses the Quality choice")
+        self._format_cb.addItem("Auto (use Quality)", None)
+        mid_row.addWidget(self._pair(QLabel("Format:"), self._format_cb))
+
         self._audio_fmt_cb = AutoCloseComboBox()
         self._audio_fmt_cb.addItems(["mp3", "m4a", "opus"])
         saved_fmt = str(self._settings.get("audio_format", "mp3")).lower()
@@ -619,7 +630,7 @@ class YTDownloaderWindow(QMainWindow):
         self._workers_spin.setValue(max(1, min(8, int(self._settings.get("workers", 3)))))
         self._workers_spin.setMinimumWidth(78)
         self._workers_spin.valueChanged.connect(self._apply_workers)
-        for w in (self._quality_cb, self._audio_fmt_cb, self._workers_spin):
+        for w in (self._quality_cb, self._format_cb, self._audio_fmt_cb, self._workers_spin):
             w.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             w.installEventFilter(self._wheel_guard)
         mid_row.addWidget(self._pair(QLabel("Parallel:"), self._workers_spin))
@@ -997,6 +1008,7 @@ class YTDownloaderWindow(QMainWindow):
         dlg.update_requested.connect(self._start_ytdlp_update)
         dlg.recheck_requested.connect(self._check_dependencies_interactive)
         dlg.install_ffmpeg_requested.connect(self._start_ffmpeg_install)
+        dlg.install_deno_requested.connect(self._start_deno_install)
         dlg.help_requested.connect(self._open_help_dialog)
 
         try:
@@ -1020,6 +1032,10 @@ class YTDownloaderWindow(QMainWindow):
                 except OSError as exc:
                     QMessageBox.warning(self, "Error", f"Could not clear archive:\n{exc}")
             ytcore.set_custom_ffmpeg_path(str(vals["ffmpeg_path"]))
+            self._fetch_pool.shutdown(wait=False, cancel_futures=False)
+            self._fetch_pool = ThreadPoolExecutor(
+                max_workers=max(1, min(6, int(vals["fetch_workers"]))), thread_name_prefix="ytdl-info"
+            )
             self._run_dependency_check()
             self._settings["sponsorblock_remove"] = vals["sponsorblock_remove"]
             self._sb_chk.setChecked(vals["sponsorblock_remove"])
@@ -1189,6 +1205,10 @@ class YTDownloaderWindow(QMainWindow):
         self._say("Connecting to GitHub for Deno download...")
         self._ff_main_bar.setRange(0, 0)
         self._ff_main_bar.show()
+        if self._active_settings_dlg is not None:
+            self._active_settings_dlg.set_deno_busy(True)
+            self._active_settings_dlg.set_tool_status("Connecting to GitHub for Deno download...")
+            self._active_settings_dlg.set_tool_progress(True, None)
 
         def worker() -> None:
             ok, msg = ytcore.install_deno_local(
@@ -1205,16 +1225,27 @@ class YTDownloaderWindow(QMainWindow):
         self._say_raw(text)
         if "Extracting" in text or "Verifying" in text:
             self._ff_main_bar.setRange(0, 0)
+        if self._active_settings_dlg is not None:
+            self._active_settings_dlg.set_tool_status(text)
+            self._active_settings_dlg.set_tool_progress(True, None)
 
     def _on_deno_progress(self, downloaded: int, total: int) -> None:
         if total > 0:
             pct = int(min(100, (downloaded / total) * 100))
             self._ff_main_bar.setRange(0, 100)
             self._ff_main_bar.setValue(pct)
-            self._say_raw(f"Downloading Deno... {pct}% ({human_size(downloaded)} / {human_size(total)})")
+            msg = f"Downloading Deno... {pct}% ({human_size(downloaded)} / {human_size(total)})"
+            self._say_raw(msg)
+            if self._active_settings_dlg is not None:
+                self._active_settings_dlg.set_tool_status(msg)
+                self._active_settings_dlg.set_tool_progress(True, pct)
         else:
             self._ff_main_bar.setRange(0, 0)
-            self._say_raw(f"Downloading Deno... ({human_size(downloaded)})")
+            msg = f"Downloading Deno... ({human_size(downloaded)})"
+            self._say_raw(msg)
+            if self._active_settings_dlg is not None:
+                self._active_settings_dlg.set_tool_status(msg)
+                self._active_settings_dlg.set_tool_progress(True, None)
 
     def _on_deno_finished(self, ok: bool, msg: str) -> None:
         self._installing_deno = False
@@ -1222,12 +1253,19 @@ class YTDownloaderWindow(QMainWindow):
         self._banner_install_deno_btn.setText("Install Deno")
         self._ff_main_bar.hide()
         self._run_dependency_check()
+        parent = self._active_settings_dlg or self
+        if self._active_settings_dlg is not None:
+            self._active_settings_dlg.set_deno_busy(False)
+            self._active_settings_dlg.set_tool_progress(False)
+            self._active_settings_dlg.set_tool_status(
+                f"Deno installed locally: {msg}" if ok else f"Deno install failed: {msg}"
+            )
         if ok:
             self._say("Deno installed locally: {msg}", msg=msg)
-            QMessageBox.information(self, "Deno Installed", f"Deno is ready locally at:\n{msg}")
+            QMessageBox.information(parent, "Deno Installed", f"Deno is ready locally at:\n{msg}")
         else:
             self._say("Deno installation failed: {msg}", msg=msg)
-            QMessageBox.warning(self, "Deno Install Failed", f"Could not install Deno:\n{msg}")
+            QMessageBox.warning(parent, "Deno Install Failed", f"Could not install Deno:\n{msg}")
 
     def _start_ytdlp_update(self) -> None:
         if self._updating_ytdlp:
@@ -1282,6 +1320,8 @@ class YTDownloaderWindow(QMainWindow):
             ("360p", 360),
         ):
             self._quality_cb.addItem(label, height)  # the max height travels as item data
+        self._format_cb.clear()
+        self._format_cb.addItem("Auto (use Quality)", None)
 
     def _select_quality(self, height: int | None) -> None:
         """Re-select a max height (if the list offers it) after the list was rebuilt."""
@@ -1293,6 +1333,7 @@ class YTDownloaderWindow(QMainWindow):
 
     def _sync_audio_widgets(self, on: bool) -> None:
         self._quality_cb.setEnabled(not on)
+        self._format_cb.setEnabled(not on)
         # The audio format stays selectable so it can be chosen before ticking Audio Only; it is only
         # applied to the download when Audio Only is on.
 
@@ -1356,10 +1397,10 @@ class YTDownloaderWindow(QMainWindow):
     def _fetch_info(self) -> None:
         url = self._url_input.text().strip()
         if not url:
-            QMessageBox.warning(self, "Missing URL", "Please paste a YouTube URL first.")
+            QMessageBox.warning(self, "Missing URL", "Please paste a Media URL first.")
             return
 
-        is_pl = self._playlist_chk.isChecked() or ("/playlist" in url)
+        is_pl = self._playlist_chk.isChecked() or ytcore.is_probably_playlist_url(url)
         self._fetch_btn.setEnabled(False)
         self._say("Fetching video / playlist info...")
         self._fetch_seq += 1
@@ -1385,7 +1426,7 @@ class YTDownloaderWindow(QMainWindow):
                 if seq == self._fetch_seq:
                     self.info_failed.emit(str(exc))
 
-        threading.Thread(target=worker, daemon=True).start()
+        self._fetch_pool.submit(worker)
 
     def _on_info_loaded(self, url: str, info: ytcore.MediaInfo) -> None:
         self._fetch_btn.setEnabled(True)
@@ -1393,10 +1434,11 @@ class YTDownloaderWindow(QMainWindow):
         self._fetched_url = url
         self._playlist_chk.setChecked(info.is_playlist)
 
-        kind = f"Playlist ({info.count} videos)" if info.is_playlist else "Video"
+        kind = f"Playlist ({info.count} items)" if info.is_playlist else "Video"
+        site = f"  •  {info.extractor}" if info.extractor else ""
         ch = f"  •  {info.uploader}" if info.uploader else ""
         dur_str = f"  •  {human_duration(info.duration)}" if info.duration else ""
-        self._say_raw(f"{kind}: {info.title}{ch}{dur_str}")
+        self._say_raw(f"{kind}: {info.title}{site}{ch}{dur_str}")
 
         self._thumb_preview.hide()
         if info.thumbnail_url:
@@ -1411,7 +1453,8 @@ class YTDownloaderWindow(QMainWindow):
             threading.Thread(target=_load_thumb, daemon=True).start()
 
         if info.is_playlist and info.entries:
-            self._playlist_card.set_items(info.title, info.entries)
+            saved = load_playlist_selection(url, info.count)
+            self._playlist_card.set_items(info.title, info.entries, selected_indices=saved)
             self._playlist_card.show()
             self._set_items_text("")
         else:
@@ -1425,6 +1468,11 @@ class YTDownloaderWindow(QMainWindow):
             size = f"  (~{human_size(q.filesize)})" if q.filesize else ""
             self._quality_cb.addItem(f"{q.label}{size}", q.height)
         self._select_quality(prev_height)
+        self._format_cb.clear()
+        self._format_cb.addItem("Auto (use Quality)", None)
+        for fmt in info.formats:
+            size = f"  (~{human_size(fmt.filesize)})" if fmt.filesize else ""
+            self._format_cb.addItem(f"{fmt.label}{size}  [{fmt.format_id}]", fmt.selector)
 
     def _on_info_failed(self, err: str) -> None:
         self._fetch_btn.setEnabled(True)
@@ -1472,6 +1520,8 @@ class YTDownloaderWindow(QMainWindow):
             self._updating_items_text = False
 
     def _on_playlist_selection_changed(self, spec: str, sel_n: int, tot_n: int) -> None:
+        if self._fetched_url and tot_n > 0:
+            save_playlist_selection(self._fetched_url, self._playlist_card.selected_indices())
         if tot_n <= 0:
             self._set_items_text("")
             return
@@ -1489,7 +1539,7 @@ class YTDownloaderWindow(QMainWindow):
     def _add_download(self) -> None:
         url = self._url_input.text().strip()
         if not url:
-            QMessageBox.warning(self, "Missing URL", "Please paste a YouTube URL first.")
+            QMessageBox.warning(self, "Missing URL", "Please paste a Media URL first.")
             return
         self._enqueue_url(url, clear_inputs=True)
 
@@ -1515,12 +1565,17 @@ class YTDownloaderWindow(QMainWindow):
         audio_only = self._audio_chk.isChecked()
         audio_fmt = self._audio_fmt_cb.currentText().lower()
         max_height = None if audio_only else self._quality_cb.currentData()
+        manual_format = None
+        if clear_inputs and not audio_only and self._fetched_url == url:
+            manual_format = self._format_cb.currentData()
         if clear_inputs:
-            is_pl = self._playlist_chk.isChecked() or ("/playlist" in url)
+            is_pl = self._playlist_chk.isChecked() or ytcore.is_probably_playlist_url(url)
+            if self._fetched_info is not None and self._fetched_url == url:
+                is_pl = self._fetched_info.is_playlist
             items = self._items_input.text().strip() or None
         else:
             # Batch import: per-URL playlist state/items from the UI don't apply to every URL.
-            is_pl = "/playlist" in url
+            is_pl = ytcore.is_probably_playlist_url(url)
             items = None
         card = self._playlist_card
         sel_indices: list[int] = []
@@ -1567,6 +1622,7 @@ class YTDownloaderWindow(QMainWindow):
             audio_only=audio_only,
             audio_format=audio_fmt,
             max_height=max_height,
+            manual_format=manual_format,
             playlist=is_pl,
             playlist_items=items,
             save_thumbnail=self._thumb_chk.isChecked(),
@@ -1782,7 +1838,7 @@ class YTDownloaderWindow(QMainWindow):
                 log.warning("fetch_info failed for job %s: %s", job_id, exc)
                 self.job_info_failed.emit(job_id, str(exc))
 
-        threading.Thread(target=worker, daemon=True).start()
+        self._fetch_pool.submit(worker)
 
     def _on_job_info_loaded(self, job_id: int, info: object) -> None:
         then = self._job_info_pending.pop(job_id, None)

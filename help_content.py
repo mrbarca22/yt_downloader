@@ -4,7 +4,7 @@ help_content.py - In-app guide, tooltips, and Settings hints for YT Downloader G
 from __future__ import annotations
 
 TOOLTIPS: dict[str, str] = {
-    "url_input": "Paste a YouTube video or playlist URL and press Enter or click Download.",
+    "url_input": "Paste a media URL supported by yt-dlp and press Enter or click Download.",
     "paste_btn": "Paste the URL currently in your clipboard.",
     "batch_btn": "Paste multiple URLs at once or import a .txt file with one URL per line.",
     "fetch_btn": "Load video/playlist title, thumbnail, duration, available qualities, and playlist checklist without downloading.",
@@ -72,7 +72,7 @@ def get_help_dialog_content() -> dict:
                 <h2>Quick Start Guide</h2>
                 <h3>1. Download a Single Video</h3>
                 <ol>
-                  <li>Copy a YouTube URL and click <b>Paste</b>.</li>
+                  <li>Copy a media URL and click <b>Paste</b>.</li>
                   <li>(Optional) Click <b>Fetch Info</b> to preview the title, cover thumbnail, duration, and exact available resolutions.</li>
                   <li>Choose a quality (or check <b>Audio Only</b> for MP3/M4A/OPUS) and click <b>Download</b>.</li>
                 </ol>

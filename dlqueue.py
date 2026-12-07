@@ -472,7 +472,9 @@ class DownloadQueue:
                 if format_sizes and all(isinstance(size, (int, float)) and size > 0 for size in format_sizes):
                     job.total_bytes = int(sum(format_sizes))
                     job.total_bytes_estimated = any(
-                        not fmt.get("filesize") for fmt in (info.get("requested_formats") or []) if isinstance(fmt, dict)
+                        not fmt.get("filesize")
+                        for fmt in (info.get("requested_formats") or [])
+                        if isinstance(fmt, dict)
                     )
                     job.downloaded_bytes = int(sum(format_sizes[:streams_done]) + (done_b or 0))
                 else:

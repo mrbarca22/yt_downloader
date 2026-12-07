@@ -395,7 +395,7 @@ class QueueTable(QTreeWidget):
 
         self._empty = QLabel(
             '<div align="center"><b>No downloads yet</b></div>'
-            '<div align="center">Paste a YouTube link above to start.</div>',
+            '<div align="center">Paste a media link above to start.</div>',
             self.viewport(),
         )
         self._empty.setTextFormat(Qt.TextFormat.RichText)
@@ -503,8 +503,8 @@ class QueueTable(QTreeWidget):
         add("resume", "Resume", (JobStatus.PAUSED,), self.resume_requested)
         add("cancel", "Cancel", (*active, JobStatus.PAUSED), self.cancel_requested)
         add("retry", "Retry", (JobStatus.FAILED, JobStatus.CANCELLED), self.retry_requested)
-        add("hold", "Do Not Download", idle_states, self.hold_requested)
-        add("release", "Make Downloadable", (JobStatus.HELD,), self.release_requested)
+        add("hold", "Skip", idle_states, self.hold_requested)
+        add("release", "Unskip", (JobStatus.HELD,), self.release_requested)
 
         first = jobs[0]
         single = len(jobs) == 1
@@ -562,11 +562,11 @@ class JobActionBar(QWidget):
         (("options",), "Quality / Subtitles..."),
         (("rename",), "File Name..."),
         (("split",), "Split Playlist"),
-        (("hold", "release"), "Do Not Download"),
+        (("hold", "release"), "Skip"),
         (("folder",), "Open Folder"),
         (("remove",), "Remove"),
     )
-    _LABELS = {"pause": "Pause", "resume": "Resume", "hold": "Do Not Download", "release": "Make Downloadable"}
+    _LABELS = {"pause": "Pause", "resume": "Resume", "hold": "Skip", "release": "Unskip"}
 
     def __init__(self, table: QueueTable) -> None:
         super().__init__()
@@ -806,7 +806,12 @@ class PlaylistSelectorCard(QFrame):
             self._syncing = False
         self._emit_current_state()
 
-    def set_items(self, playlist_title: str, items: list[ytcore.PlaylistItem]) -> None:
+    def set_items(
+        self,
+        playlist_title: str,
+        items: list[ytcore.PlaylistItem],
+        selected_indices: list[int] | None = None,
+    ) -> None:
         self._syncing = True
         self._list.setUpdatesEnabled(False)
         self._list.blockSignals(True)
@@ -829,8 +834,11 @@ class PlaylistSelectorCard(QFrame):
                 row.setToolTip(label_txt)
                 row.setData(_ROLE_INDEX, p_item.index)
                 row.setData(_ROLE_SEARCH, f"{p_item.index} {p_item.title}".lower())
+                wanted = selected_indices is None or p_item.index in selected_indices
                 row.setCheckState(
-                    Qt.CheckState.Unchecked if ytcore.is_unavailable_title(p_item.title) else Qt.CheckState.Checked
+                    Qt.CheckState.Checked
+                    if wanted and not ytcore.is_unavailable_title(p_item.title)
+                    else Qt.CheckState.Unchecked
                 )
                 self._list.addItem(row)
                 self._rows.append(row)

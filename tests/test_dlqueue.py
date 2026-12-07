@@ -257,6 +257,16 @@ def test_pause_all_and_resume_all(monkeypatch):
     q.shutdown()
 
 
+def test_resume_all_does_not_restart_skipped_jobs(monkeypatch):
+    monkeypatch.setattr(ytcore, "download", lambda url, out, **kw: 0)
+    q = DownloadQueue(workers=1)
+    skipped = q.add("skip-me", "o", hold=True)
+    q.resume_all()
+    time.sleep(0.05)
+    assert skipped.status is JobStatus.HELD
+    q.shutdown()
+
+
 def test_remove_finished_drops_jobs_and_counts(monkeypatch):
     monkeypatch.setattr(ytcore, "download", lambda url, out, **kw: 1)
     q = DownloadQueue(workers=1)

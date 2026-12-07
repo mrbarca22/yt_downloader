@@ -1,19 +1,19 @@
 # YT Downloader
 
-YT Downloader is a desktop application for downloading YouTube videos, playlists, and audio with a clean graphical interface. It is built with **PySide6** and powered by **yt-dlp**, with a focus on queue management, format control, reliability, and everyday usability.
+YT Downloader is a desktop application for downloading videos, playlists, albums, and audio from sites supported by yt-dlp with a clean graphical interface. It is built with **PySide6** and powered by **yt-dlp**, with a focus on queue management, format control, reliability, and everyday usability.
 
 ## Highlights
 
-- Download single videos, playlists, batches, and selected playlist items
+- Download single videos, playlists, albums, batches, and selected playlist items from yt-dlp-supported sites
 - Manage downloads in a queue with pause, resume, retry, cancel, and restore support
 - See per-item progress, downloaded/total size, speed, and ETA
-- Choose video quality or extract audio as MP3, M4A, or Opus
+- Choose video quality, pick an exact format after Fetch Info, or extract audio as MP3, M4A, or Opus
 - Download subtitles and thumbnails
 - Use SponsorBlock, filename templates, presets, download archives, and rate limits
 - Connect through a proxy or use browser cookies / `cookies.txt` when needed
 - Optionally use aria2c for transfers
 - Install local ffmpeg and Deno helpers with SHA-256 verification
-- Customize the interface with multiple themes and font scaling
+- Keep playlist selections between sessions, limit parallel info lookups, and customize the interface with 17 themes and font scaling
 
 ## How it works
 
@@ -39,7 +39,7 @@ Jobs can be paused, resumed, retried, cancelled, removed, renamed, or held for l
 
 Before downloading, **Fetch Info** can inspect available formats, subtitles, and playlist entries. This helps you choose quality deliberately instead of relying only on defaults.
 
-Post-processing options include audio conversion, subtitle download, thumbnail handling, SponsorBlock actions, filename templates, presets, download archives, and rate limiting. ffmpeg is used when streams need to be merged or audio needs to be converted.
+Post-processing options include audio conversion, subtitle download, thumbnail handling, SponsorBlock actions, filename templates, presets, download archives, and rate limiting. The Settings Tools page keeps yt-dlp updates, ffmpeg installation, Deno installation, and dependency checks together. ffmpeg is used when streams need to be merged or audio needs to be converted.
 
 ## Network and access options
 
@@ -99,13 +99,13 @@ python yt_gui.py
 
 ## Usage
 
-1. Paste a YouTube video or playlist URL.
+1. Paste a media URL supported by yt-dlp.
 2. Use **Fetch Info** when you want to inspect formats, subtitles, or playlist items before downloading.
 3. Choose the output folder, quality, audio mode, subtitles, and any advanced options you need.
 4. Start the download and monitor it in the queue.
 5. Use the job actions to pause, resume, retry, cancel, rename, or open the destination folder.
 
-For playlists, fetch the playlist first when you want to select specific items or split the work into smaller jobs. For repeated downloads, save your preferred options as a preset.
+For playlists or albums, fetch the list first when you want to select specific items or split the work into smaller jobs. Your ticks are remembered for the next session. For repeated downloads, save your preferred options as a preset.
 
 ## Windows executable
 

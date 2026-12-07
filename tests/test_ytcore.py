@@ -129,6 +129,23 @@ class TestQualities:
         assert q[1].label == "720p60"
         assert q[0].label == "1080p"
 
+    def test_manual_formats_keep_exact_ids_and_merge_audio_for_video_only(self):
+        fmts = [
+            {"format_id": "137", "height": 1080, "vcodec": "avc1", "acodec": "none", "ext": "mp4", "filesize": 30},
+            {"format_id": "18", "height": 360, "vcodec": "avc1", "acodec": "mp4a", "ext": "mp4", "filesize": 10},
+            {"format_id": "140", "vcodec": "none", "acodec": "mp4a", "ext": "m4a"},
+        ]
+        opts = ytcore.parse_formats(fmts)
+        assert [o.format_id for o in opts] == ["137", "18"]
+        assert opts[0].selector == "137+bestaudio/best"
+        assert opts[1].selector == "18"
+        assert "1080p" in opts[0].label
+
+    def test_generic_playlist_url_hints(self):
+        assert ytcore.is_probably_playlist_url("https://example.com/album/test")
+        assert ytcore.is_probably_playlist_url("https://youtube.com/watch?v=x&list=abc")
+        assert not ytcore.is_probably_playlist_url("https://example.com/watch?v=x")
+
 
 class TestProxyAndArchives:
     def test_socks_detection(self):
