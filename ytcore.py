@@ -121,6 +121,39 @@ class Quality:
 
 
 @dataclass(frozen=True)
+class FormatOption:
+    format_id: str
+    ext: str = ""
+    height: int | None = None
+    fps: int | None = None
+    vcodec: str = ""
+    acodec: str = ""
+    filesize: int | None = None
+    note: str = ""
+    has_audio: bool = False
+
+    @property
+    def selector(self) -> str:
+        """yt-dlp format selector for this exact format (video-only formats get best audio merged)."""
+        return self.format_id if self.has_audio else f"{self.format_id}+bestaudio/best"
+
+    @property
+    def label(self) -> str:
+        parts: list[str] = []
+        if self.height:
+            parts.append(f"{self.height}p{self.fps}" if self.fps and self.fps > 30 else f"{self.height}p")
+        if self.ext:
+            parts.append(self.ext.upper())
+        if self.vcodec and self.vcodec != "none":
+            parts.append(self.vcodec.split(".")[0])
+        if self.has_audio:
+            parts.append("with audio")
+        if self.note:
+            parts.append(self.note)
+        return " · ".join(parts) or f"Format {self.format_id}"
+
+
+@dataclass(frozen=True)
 class SubtitleTrack:
     lang: str  # yt-dlp language code, e.g. "en" or "pt-BR"
     name: str  # display name from the site, e.g. "English"
@@ -152,6 +185,8 @@ class MediaInfo:
     duration: int | None = None
     thumbnail_url: str | None = None
     subtitles: list[SubtitleTrack] = field(default_factory=list)
+    extractor: str | None = None
+    formats: list[FormatOption] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -989,6 +1024,50 @@ def parse_qualities(formats: list[dict[str, Any]]) -> list[Quality]:
     return sorted(best.values(), key=lambda q: q.height, reverse=True)
 
 
+def parse_formats(formats: list[dict[str, Any]]) -> list[FormatOption]:
+    """Exact video formats a user can pick manually, best first (adapted for our queue options)."""
+    options: list[FormatOption] = []
+    seen: set[str] = set()
+    for f in formats:
+        fid = str(f.get("format_id") or "").strip()
+        if not fid or fid in seen or f.get("vcodec") in (None, "none"):
+            continue
+        seen.add(fid)
+        size = f.get("filesize") or f.get("filesize_approx")
+        options.append(
+            FormatOption(
+                format_id=fid,
+                ext=str(f.get("ext") or ""),
+                height=int(f["height"]) if isinstance(f.get("height"), (int, float)) else None,
+                fps=int(f["fps"]) if isinstance(f.get("fps"), (int, float)) else None,
+                vcodec=str(f.get("vcodec") or ""),
+                acodec=str(f.get("acodec") or ""),
+                filesize=int(size) if isinstance(size, (int, float)) else None,
+                note=str(f.get("format_note") or ""),
+                has_audio=f.get("acodec") not in (None, "none"),
+            )
+        )
+    return sorted(
+        options,
+        key=lambda o: (o.height or 0, o.fps or 0, o.filesize or 0, o.has_audio),
+        reverse=True,
+    )
+
+
+def _extractor_name(info: dict[str, Any]) -> str | None:
+    raw = info.get("extractor_key") or info.get("extractor")
+    return str(raw) if raw else None
+
+
+def is_probably_playlist_url(url: str) -> bool:
+    """Cheap URL hint for playlist/album pages across yt-dlp sites (Fetch Info remains authoritative)."""
+    u = (url or "").lower()
+    return any(
+        marker in u
+        for marker in ("list=", "/playlist", "/album/", "/sets/", "/collection", "/channel/", "/user/")
+    )
+
+
 def _track_name(variants: object, lang: str) -> str:
     """The site's display name for a subtitle language (first variant that has one)."""
     if isinstance(variants, list):
@@ -1105,6 +1184,8 @@ def fetch_info(
             duration=total_dur,
             thumbnail_url=_best_thumb(info) or _best_thumb(first),
             subtitles=parse_subtitles(first),
+            extractor=_extractor_name(info) or _extractor_name(first),
+            formats=parse_formats(first.get("formats") or []),
         )
 
     video = (
@@ -1128,6 +1209,8 @@ def fetch_info(
         duration=int(dur) if isinstance(dur, (int, float)) else None,
         thumbnail_url=_best_thumb(video),
         subtitles=parse_subtitles(video),
+        extractor=_extractor_name(video) or _extractor_name(info),
+        formats=parse_formats(video.get("formats") or []),
     )
 
 
@@ -1340,6 +1423,7 @@ def build_options(
     audio_only: bool = False,
     audio_format: str = "mp3",
     max_height: int | None = None,
+    manual_format: str | None = None,
     playlist: bool = False,
     playlist_items: str | None = None,
     save_thumbnail: bool = True,
@@ -1428,13 +1512,18 @@ def build_options(
     if subtitles and not langs:
         langs = ["en"]
 
+    manual = (manual_format or "").strip()
+    if manual and any(ch.isspace() or ch in ";&|" for ch in manual):
+        raise ValueError(f"Unsupported manual format selector: {manual_format!r}")
+    chosen_format = "bestaudio/best" if audio_only else (manual or build_format(max_height))
+
     opts: dict[str, Any] = {
         # The folder goes through `paths` (not into outtmpl): yt-dlp expands %-fields and $VARS in
         # outtmpl, which would mangle folders such as "100% Music".
         "outtmpl": template,
         "paths": {"home": str(Path(output_dir))},
         "noplaylist": not playlist,
-        "format": "bestaudio/best" if audio_only else build_format(max_height),
+        "format": chosen_format,
         "writethumbnail": wants_thumb,
         "writesubtitles": subtitles,
         "writeautomaticsub": bool(subtitles and auto_subtitles),

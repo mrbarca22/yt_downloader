@@ -89,10 +89,14 @@ THEMES: tuple[tuple[str, str], ...] = (
     ("ocean", "Ocean Depth"),
     ("forest", "Forest Gold"),
     ("rose", "Rose Nebula"),
+    ("graphite_pro", "Graphite Pro"),
+    ("emerald_studio", "Emerald Studio"),
+    ("ivory_pro", "Ivory Pro (Light)"),
+    ("sapphire_light", "Sapphire Light"),
 )
 THEME_KEYS: tuple[str, ...] = tuple(key for key, _ in THEMES)
 LIGHT_THEMES: frozenset[str] = frozenset(
-    {"light", "slate_mist", "stone_paper", "sage_ash", "cloud_violet"}
+    {"light", "slate_mist", "stone_paper", "sage_ash", "cloud_violet", "ivory_pro", "sapphire_light"}
 )
 
 
@@ -615,6 +619,58 @@ def build_stylesheet(scale: int = 0, theme: str = "dark") -> str:
             "sel_bg": "rgba(99, 68, 235, 65)",
             "header_bg": "#dbd6e8",
             "alt_row": "#e9e6f2",
+        }
+    elif th == "graphite_pro":
+        p = {
+            "bg": "#101418", "card": "#171d24", "job_card": "#1b232d", "job_hover": "#263241",
+            "border": "#2c3947", "border_soft": "#222d39", "fg": "#eef4fb", "title_fg": "#ffffff",
+            "sec_fg": "#bfdbfe", "dim": "#9fb0c3", "empty": "#718399", "banner_bg": "#162233",
+            "banner_border": "#2b4563", "warn_bg": "#2b2113", "warn_border": "#7a5a22", "warn_fg": "#fbbf24",
+            "field": "#0c1015", "field_dis": "#141b23", "btn": "#232f3d", "btn_hover": "#2d3d50",
+            "btn_press": "#18222e", "btn_dis": "#19222c", "danger_bg": "#331922", "danger_border": "#7f283a",
+            "danger_fg": "#fda4af", "danger_hover": "#44202c", "bar_bg": "#0a0e13", "scroll_bg": "#0c1015",
+            "scroll_handle": "#2c3947", "scroll_hover": "#40536a", "accent": "#2563eb", "accent_hover": "#1d4ed8",
+            "accent_press": "#1e40af", "accent_light": "#60a5fa", "border_hover": "#465b73", "arrow": "#9fb0c3",
+            "sel_bg": "rgba(37, 99, 235, 95)", "header_bg": "#202b38", "alt_row": "#141b23",
+        }
+    elif th == "emerald_studio":
+        p = {
+            "bg": "#0d1512", "card": "#14201b", "job_card": "#18261f", "job_hover": "#22352a",
+            "border": "#2a4034", "border_soft": "#203329", "fg": "#ecf7f0", "title_fg": "#ffffff",
+            "sec_fg": "#a7f3d0", "dim": "#9db8a9", "empty": "#6f8a7b", "banner_bg": "#16281f",
+            "banner_border": "#2d4d3a", "warn_bg": "#2b2113", "warn_border": "#7a5a22", "warn_fg": "#fbbf24",
+            "field": "#0a100d", "field_dis": "#121b16", "btn": "#203329", "btn_hover": "#2a4235",
+            "btn_press": "#16241b", "btn_dis": "#17241c", "danger_bg": "#331d21", "danger_border": "#7f2d38",
+            "danger_fg": "#fda4af", "danger_hover": "#422429", "bar_bg": "#090f0c", "scroll_bg": "#0a100d",
+            "scroll_handle": "#2a4034", "scroll_hover": "#3d5a4a", "accent": "#047857", "accent_hover": "#065f46",
+            "accent_press": "#064e3b", "accent_light": "#34d399", "border_hover": "#476653", "arrow": "#9db8a9",
+            "sel_bg": "rgba(4, 120, 87, 95)", "header_bg": "#1d2c24", "alt_row": "#111b16",
+        }
+    elif th == "ivory_pro":
+        p = {
+            "bg": "#f7f3ec", "card": "#fffdf8", "job_card": "#fbf7ef", "job_hover": "#eee5d6",
+            "border": "#d8cbb8", "border_soft": "#e8ddcb", "fg": "#292524", "title_fg": "#1c1917",
+            "sec_fg": "#7c2d12", "dim": "#6b5f52", "empty": "#8a7c6d", "banner_bg": "#fff7ed",
+            "banner_border": "#fed7aa", "warn_bg": "#fef3c7", "warn_border": "#f59e0b", "warn_fg": "#92400e",
+            "field": "#ffffff", "field_dis": "#f3ede2", "btn": "#eee5d6", "btn_hover": "#e2d3bd",
+            "btn_press": "#cdb99c", "btn_dis": "#f3ede2", "danger_bg": "#fee2e2", "danger_border": "#fca5a5",
+            "danger_fg": "#991b1b", "danger_hover": "#fecaca", "bar_bg": "#e8ddcb", "scroll_bg": "#eee5d6",
+            "scroll_handle": "#b8a58c", "scroll_hover": "#8a7c6d", "accent": "#9a3412", "accent_hover": "#7c2d12",
+            "accent_press": "#651f0d", "accent_light": "#c2410c", "border_hover": "#b8a58c", "arrow": "#6b5f52",
+            "sel_bg": "rgba(154, 52, 18, 65)", "header_bg": "#eee5d6", "alt_row": "#fbf7ef",
+        }
+    elif th == "sapphire_light":
+        p = {
+            "bg": "#eef5ff", "card": "#ffffff", "job_card": "#f5f9ff", "job_hover": "#dbeafe",
+            "border": "#bfdbfe", "border_soft": "#dbeafe", "fg": "#0f2a4a", "title_fg": "#082f5f",
+            "sec_fg": "#1d4ed8", "dim": "#47617f", "empty": "#6b84a3", "banner_bg": "#eff6ff",
+            "banner_border": "#bfdbfe", "warn_bg": "#fef3c7", "warn_border": "#f59e0b", "warn_fg": "#92400e",
+            "field": "#ffffff", "field_dis": "#eaf2fd", "btn": "#dbeafe", "btn_hover": "#bfdbfe",
+            "btn_press": "#93c5fd", "btn_dis": "#eaf2fd", "danger_bg": "#fee2e2", "danger_border": "#fca5a5",
+            "danger_fg": "#991b1b", "danger_hover": "#fecaca", "bar_bg": "#dbeafe", "scroll_bg": "#dbeafe",
+            "scroll_handle": "#93b8e8", "scroll_hover": "#5b8fd6", "accent": "#1d4ed8", "accent_hover": "#1e40af",
+            "accent_press": "#1e3a8a", "accent_light": "#3b82f6", "border_hover": "#93b8e8", "arrow": "#47617f",
+            "sel_bg": "rgba(29, 78, 216, 65)", "header_bg": "#dbeafe", "alt_row": "#f5f9ff",
         }
     else:
         p = {
@@ -1153,6 +1209,10 @@ TABLE_COLORS = {
     "ocean": {"track": "#070f17", "text": "#e6f4f8"},
     "forest": {"track": "#0a110d", "text": "#edf2ee"},
     "rose": {"track": "#100a11", "text": "#f5eaf0"},
+    "graphite_pro": {"track": "#0a0e13", "text": "#eef4fb"},
+    "emerald_studio": {"track": "#090f0c", "text": "#ecf7f0"},
+    "ivory_pro": {"track": "#e8ddcb", "text": "#292524"},
+    "sapphire_light": {"track": "#dbeafe", "text": "#0f2a4a"},
 }
 
 _PROGRESS_FILL = {

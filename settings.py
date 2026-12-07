@@ -25,6 +25,7 @@ def _config_dir() -> Path:
 
 
 SETTINGS_FILE = _config_dir() / "settings.json"
+PLAYLIST_SELECTIONS_FILE = SETTINGS_FILE.parent / "playlist_selections.json"
 LOG_FILE = SETTINGS_FILE.parent / "app.log"
 DEFAULT_OUTPUT_DIR = str(Path.home() / "Downloads" / "YTDownloader")
 
@@ -120,6 +121,7 @@ def default_settings() -> dict:
         "theme": "dark",
         "output_dir": DEFAULT_OUTPUT_DIR,
         "workers": 3,
+        "fetch_workers": 2,
         "font_scale": 0,
         "audio_only": False,
         "audio_format": "mp3",
@@ -202,6 +204,7 @@ def _as_str(value: object, default: str) -> str:
 # Keys with a specific range or allowed set; every other key is coerced by its default's type.
 _INT_RANGES: dict[str, tuple[int, int]] = {
     "workers": (1, 8),
+    "fetch_workers": (1, 6),
     "font_scale": (-2, 6),
     "retries": (0, 25),
     "fragment_retries": (0, 25),
@@ -212,6 +215,7 @@ _CHOICES: dict[str, tuple[str, ...]] = {
     "theme": (
         "dark", "light", "slate_mist", "stone_paper", "sage_ash", "cloud_violet",
         "midnight", "aurora", "nordic", "cyberpunk", "ocean", "forest", "rose",
+        "graphite_pro", "emerald_studio", "ivory_pro", "sapphire_light",
     ),
     "audio_format": ("mp3", "m4a", "opus"),
     "naming_preset": ("default", "channel_title", "date_title", "custom"),
@@ -278,6 +282,45 @@ def load_jobs() -> list[dict]:
     if not isinstance(raw, list):
         return []
     return [j for j in raw if isinstance(j, dict) and isinstance(j.get("url"), str) and j["url"]]
+
+
+def _load_playlist_selections() -> dict[str, list[int]]:
+    try:
+        raw = json.loads(PLAYLIST_SELECTIONS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, list[int]] = {}
+    for url, indices in raw.items():
+        if not isinstance(url, str) or not isinstance(indices, list):
+            continue
+        clean = sorted({int(i) for i in indices if isinstance(i, int) and i > 0})
+        out[url] = clean
+    return out
+
+
+def load_playlist_selection(url: str, total: int) -> list[int] | None:
+    """Saved 1-based playlist ticks for `url`, or None when this playlist was never customised."""
+    saved = _load_playlist_selections().get((url or "").strip())
+    if saved is None:
+        return None
+    return [i for i in saved if i <= total]
+
+
+def save_playlist_selection(url: str, indices: list[int]) -> None:
+    """Remember playlist ticks between sessions (best effort; never blocks the GUI)."""
+    key = (url or "").strip()
+    if not key:
+        return
+    data = _load_playlist_selections()
+    data[key] = sorted({int(i) for i in indices if int(i) > 0})
+    try:
+        atomic_write_private_text(
+            PLAYLIST_SELECTIONS_FILE, json.dumps(data, indent=1, ensure_ascii=False)
+        )
+    except OSError as exc:
+        log.warning("Could not save playlist selection: %s", exc)
 
 
 def clear_archive_file(path: str | os.PathLike) -> None:

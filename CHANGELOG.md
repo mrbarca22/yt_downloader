@@ -17,3 +17,9 @@
 - Rewrote the README with structured installation, usage, build, development, privacy, and troubleshooting sections.
 - Expanded the README functional descriptions for download modes, queue control, formats, network options, reliability, and interface behavior.
 - Fixed Deno checksum parsing for Windows PowerShell-style `.sha256sum` files.
+- Added broader yt-dlp site support with extractor display and generic playlist/album detection.
+- Added exact-format selection after Fetch Info and in per-job options.
+- Playlist selections now persist between sessions.
+- Added a separate Fetch Info concurrency limit and a unified Tools updater for yt-dlp, ffmpeg, and Deno.
+- Renamed held downloads to clearer Skip/Unskip actions.
+- Added Graphite Pro, Emerald Studio, Ivory Pro, and Sapphire Light themes.

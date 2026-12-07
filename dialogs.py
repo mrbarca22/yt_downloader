@@ -57,7 +57,7 @@ class BatchImportDialog(QDialog):
         root.setContentsMargins(18, 16, 18, 16)
         root.setSpacing(10)
 
-        hdr = QLabel("Paste one YouTube video or playlist URL per line (or load a .txt file):")
+        hdr = QLabel("Paste one media URL per line (or load a .txt file):")
         hdr.setObjectName("SectionTitle")
         hdr.setWordWrap(True)
         root.addWidget(hdr)
@@ -439,6 +439,7 @@ class JobOptionsDialog(QDialog):
         self._playlist = bool(options.get("playlist"))
         self._orig_auto = bool(options.get("auto_subtitles", True))
         self._cur_height = options.get("max_height")
+        self._cur_manual_format = options.get("manual_format")
         wanted = [x.strip() for x in str(options.get("sub_langs") or "").split(",") if x.strip()]
         self._wanted = wanted if options.get("subtitles") else []
 
@@ -472,6 +473,9 @@ class JobOptionsDialog(QDialog):
 
         self._quality_cb = AutoCloseComboBox()
         form.addRow("Quality:", self._quality_cb)
+        self._format_cb = AutoCloseComboBox()
+        self._format_cb.setToolTip("Optional exact format; Auto uses the Quality choice")
+        form.addRow("Exact Format:", self._format_cb)
         root.addLayout(form)
         self._audio_chk.toggled.connect(self._sync_audio)
 
@@ -534,6 +538,9 @@ class JobOptionsDialog(QDialog):
         self._quality_cb.addItem("Best Available", None)
         self._quality_cb.addItem("Looking up the available qualities...", None)
         self._quality_cb.setCurrentIndex(0)
+        self._format_cb.clear()
+        self._format_cb.addItem("Auto (use Quality)", None)
+        self._format_cb.addItem("Looking up exact formats...", None)
         self._status_lbl.setText("Looking up the available subtitles... (you can already change the type above)")
         self._status_lbl.show()
         self._filter.hide()
@@ -559,6 +566,19 @@ class JobOptionsDialog(QDialog):
         idx = self._quality_cb.findData(self._cur_height if isinstance(self._cur_height, int) else None)
         self._quality_cb.setCurrentIndex(max(0, idx))
 
+        self._format_cb.clear()
+        self._format_cb.addItem("Auto (use Quality)", None)
+        selectors = set()
+        if info is not None:
+            for fmt in info.formats:
+                size = f"  (~{human_size(fmt.filesize)})" if fmt.filesize else ""
+                self._format_cb.addItem(f"{fmt.label}{size}  [{fmt.format_id}]", fmt.selector)
+                selectors.add(fmt.selector)
+        if isinstance(self._cur_manual_format, str) and self._cur_manual_format not in selectors:
+            self._format_cb.addItem(f"Current exact format [{self._cur_manual_format}]", self._cur_manual_format)
+        fidx = self._format_cb.findData(self._cur_manual_format if isinstance(self._cur_manual_format, str) else None)
+        self._format_cb.setCurrentIndex(max(0, fidx))
+
         self._tracks = list(info.subtitles) if info is not None else []
         self._list.clear()
         if self._tracks:
@@ -580,6 +600,7 @@ class JobOptionsDialog(QDialog):
     def _sync_audio(self, audio_only: bool) -> None:
         self._audio_fmt_cb.setEnabled(audio_only)
         self._quality_cb.setEnabled(not audio_only)
+        self._format_cb.setEnabled(not audio_only)
 
     def _fill_tracks(self) -> None:
         chosen = set(self._wanted)
@@ -629,9 +650,11 @@ class JobOptionsDialog(QDialog):
         }
         if self._loaded:
             out["max_height"] = None if audio_only else self._quality_cb.currentData()
+            out["manual_format"] = None if audio_only else self._format_cb.currentData()
         else:
             # Still looking up: the quality list is only a placeholder, so keep the job's own value.
             out["max_height"] = None if audio_only else self._cur_height
+            out["manual_format"] = None if audio_only else self._cur_manual_format
         if self._tracks:
             picked = self._checked_langs()
             offered = {t.lang for t in self._tracks}
@@ -652,6 +675,7 @@ class SettingsDialog(QDialog):
     update_requested = Signal()
     recheck_requested = Signal()
     install_ffmpeg_requested = Signal()
+    install_deno_requested = Signal()
     help_requested = Signal(int)
 
     def __init__(self, parent: QWidget, current_settings: dict, on_live_preview) -> None:
@@ -743,6 +767,12 @@ class SettingsDialog(QDialog):
         self._workers_spin.setRange(1, 8)
         self._workers_spin.setValue(max(1, min(8, int(current_settings.get("workers", 3)))))
         form.addRow("Parallel Workers:", self._workers_spin)
+
+        self._fetch_workers_spin = QSpinBox()
+        self._fetch_workers_spin.setRange(1, 6)
+        self._fetch_workers_spin.setValue(max(1, min(6, int(current_settings.get("fetch_workers", 2)))))
+        self._fetch_workers_spin.setToolTip("How many Fetch Info lookups may run at the same time")
+        form.addRow("Info Lookups:", self._fetch_workers_spin)
 
         # Default audio format
         self._audio_fmt_cb = AutoCloseComboBox()
@@ -1035,6 +1065,11 @@ class SettingsDialog(QDialog):
         self._install_ff_btn.setObjectName("SmallBtn")
         self._install_ff_btn.clicked.connect(self.install_ffmpeg_requested.emit)
         tools_box.addWidget(self._install_ff_btn)
+
+        self._install_deno_btn = QPushButton("Install Deno")
+        self._install_deno_btn.setObjectName("SmallBtn")
+        self._install_deno_btn.clicked.connect(self.install_deno_requested.emit)
+        tools_box.addWidget(self._install_deno_btn)
 
         view_log_btn = QPushButton("View Log")
         view_log_btn.setObjectName("SmallBtn")
@@ -1416,6 +1451,10 @@ class SettingsDialog(QDialog):
         self._install_btn_en = btn_text
         self._install_ff_btn.setText(btn_text)
 
+    def set_deno_busy(self, busy: bool) -> None:
+        self._install_deno_btn.setEnabled(not busy)
+        self._install_deno_btn.setText("Installing..." if busy else "Install Deno")
+
     def set_tool_status(self, text: str) -> None:
         self._tool_status_lbl.setText(text)
         self._tool_status_lbl.setVisible(bool(text))
@@ -1463,6 +1502,7 @@ class SettingsDialog(QDialog):
                 lambda v: self._dir_edit.setText(str(v)),
             ),
             "workers": spin(self._workers_spin),
+            "fetch_workers": spin(self._fetch_workers_spin),
             "audio_format": (
                 lambda: self._audio_fmt_cb.currentText().lower(),
                 lambda v: self._audio_fmt_cb.setCurrentText(str(v)),

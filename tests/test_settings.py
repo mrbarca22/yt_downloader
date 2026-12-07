@@ -49,6 +49,21 @@ def test_choice_values_are_normalized_and_validated(cfg):
     assert s["theme"] == "dark"
 
 
+def test_fetch_workers_and_new_themes_validate(cfg):
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text(json.dumps({"fetch_workers": 99, "theme": "graphite_pro"}))
+    s = settings.load_settings()
+    assert s["fetch_workers"] == 6
+    assert s["theme"] == "graphite_pro"
+
+
+def test_playlist_selections_persist_between_sessions(cfg, monkeypatch):
+    monkeypatch.setattr(settings, "PLAYLIST_SELECTIONS_FILE", cfg.parent / "playlist_selections.json")
+    assert settings.load_playlist_selection("https://example.com/album/x", 5) is None
+    settings.save_playlist_selection("https://example.com/album/x", [5, 2, 2, 99])
+    assert settings.load_playlist_selection("https://example.com/album/x", 5) == [2, 5]
+
+
 def test_corrupt_json_falls_back_to_defaults(cfg):
     cfg.parent.mkdir(parents=True)
     cfg.write_text("{not json")

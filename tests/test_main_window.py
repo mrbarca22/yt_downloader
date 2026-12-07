@@ -791,12 +791,12 @@ def test_action_bar_follows_the_selected_download(make_window):
     assert table.selected_job_ids() == [980]  # the first row is selected for you
     labels = {b.text(): b.isEnabled() for b in bar._buttons}
     assert labels["Resume"] and labels["Cancel"] and labels["Quality / Subtitles..."]
-    assert labels["File Name..."] and labels["Do Not Download"] and labels["Remove"]
+    assert labels["File Name..."] and labels["Skip"] and labels["Remove"]
     assert not labels["Retry"] and not labels["Split Playlist"]
 
     job.status = JobStatus.HELD
     table.update_from_job(job)
-    assert any(b.text() == "Make Downloadable" and b.isEnabled() for b in bar._buttons)
+    assert any(b.text() == "Unskip" and b.isEnabled() for b in bar._buttons)
 
     job.status = JobStatus.RUNNING
     table.update_from_job(job)
