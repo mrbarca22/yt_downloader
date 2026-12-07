@@ -33,11 +33,11 @@ This design keeps the window responsive while downloads run. If the app is close
 
 The queue is the main control center for active work. Each row shows the job title, status, progress bar, downloaded/total size, speed, ETA, playlist position, and output folder.
 
-Jobs can be paused, resumed, retried, cancelled, removed, renamed, or held for later. Playlist jobs also show the current item so long downloads are easier to follow.
+Jobs can be paused, resumed, retried, cancelled, removed, renamed, or held for later. Playlist jobs also show the current item so long downloads are easier to follow. Tick **Add paused** to stage downloads without starting them (they wait as Skipped until you Unskip them); while a job has not started yet, its quality and format can still be changed.
 
 ## Formats and post-processing
 
-Before downloading, **Fetch Info** can inspect available formats, subtitles, and playlist entries. This helps you choose quality deliberately instead of relying only on defaults.
+Before downloading, **Fetch Info** can inspect available formats, subtitles, and playlist entries. This helps you choose quality deliberately instead of relying only on defaults. Pressing **Download** before Fetch Info asks whether to download with the best available quality or fetch the info first. An exact format always wins over the Quality setting; Quality applies when Format is set to Auto.
 
 Post-processing options include audio conversion, subtitle download, thumbnail handling, SponsorBlock actions, filename templates, presets, download archives, and rate limiting. The Settings Tools page keeps yt-dlp updates, ffmpeg installation, Deno installation, and dependency checks together. ffmpeg is used when streams need to be merged or audio needs to be converted.
 

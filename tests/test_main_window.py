@@ -286,8 +286,8 @@ def test_settings_dialog_values_and_reset_cover_all_keys(make_window):
     w = make_window()
     dlg = SettingsDialog(w, dict(w._settings), lambda *_: None)
     vals = dlg.values()
-    # audio_only lives only on the main window; clear_archive is a one-shot action, not a setting.
-    assert set(vals) - {"clear_archive"} == set(settings.default_settings()) - {"audio_only"}
+    # audio_only and add_paused live only on the main window; clear_archive is a one-shot action, not a setting.
+    assert set(vals) - {"clear_archive"} == set(settings.default_settings()) - {"audio_only", "add_paused"}
     assert vals["clear_archive"] is False
     for key, (_get, setter) in dlg._bindings().items():
         setter(settings.default_settings()[key])
@@ -484,6 +484,129 @@ def test_page_scrolls_instead_of_forcing_the_window_taller(make_window):
     assert isinstance(w._page_scroll, QScrollArea)
     assert w.centralWidget().layout().itemAt(0).widget() is w._page_scroll
     assert w.minimumHeight() <= 480  # no longer stretched past the screen to fit every row
+
+
+def test_page_fits_a_short_screen_even_with_banner_and_playlist(make_window):
+    from PySide6.QtWidgets import QApplication
+
+    w = make_window()
+    w._warn_banner.show()  # ffmpeg missing: the 49px banner is the last thing tipping the page over
+    url = "https://www.youtube.com/playlist?list=PL1"
+    w._url_input.setText(url)
+    w._on_info_loaded(
+        url,
+        ytcore.MediaInfo(
+            title="pl", uploader=None, is_playlist=True, count=5, qualities=[],
+            entries=_fake_playlist(5),
+        ),
+    )
+    w.resize(1366, 768)
+    w.show()
+    QApplication.processEvents()
+    page = w._page_scroll.widget()
+    assert page.sizeHint().height() <= w._page_scroll.viewport().height()
+    assert not w._page_scroll.verticalScrollBar().isVisible()
+
+
+def test_quality_and_format_tooltips_explain_the_override(make_window):
+    w = make_window()
+    assert "Auto" in w._quality_cb.toolTip()
+    assert "wins over Quality" in w._format_cb.toolTip()
+    assert "Auto" in w._format_cb.toolTip()
+
+
+def test_add_paused_stages_a_job_without_starting_it(make_window, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    w = make_window()
+    w._url_input.setText("https://youtu.be/abc")
+    w._add_paused_cb.setChecked(True)
+    w._add_download()
+    QApplication.processEvents()
+    assert len(w._queue.jobs) == 1
+    job = w._queue.jobs[0]
+    assert job.status is JobStatus.HELD
+    # Releasing it (Unskip) starts the download for real.
+    assert w._queue.release(job.id)
+    assert _wait(lambda: job.status is JobStatus.DONE)
+    # Unchecked again, the next add starts right away (the guard is answered here).
+    monkeypatch.setattr(w, "_confirm_unfetched_download", lambda: "download")
+    w._add_paused_cb.setChecked(False)
+    w._url_input.setText("https://youtu.be/def")
+    w._add_download()
+    QApplication.processEvents()
+    assert w._queue.jobs[1].status is not JobStatus.HELD
+    w._queue.shutdown(wait=True, cancel_pending=True)
+
+
+def test_add_paused_choice_is_remembered(make_window):
+    w = make_window()
+    w._add_paused_cb.setChecked(True)
+    assert settings.load_settings()["add_paused"] is True
+    w._add_paused_cb.setChecked(False)
+    assert settings.load_settings()["add_paused"] is False
+
+
+def test_download_without_fetch_asks_first(make_window, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    w = make_window()
+    w._url_input.setText("https://youtu.be/abc")
+    # "Fetch Info First": nothing is queued, the info loader runs instead.
+    monkeypatch.setattr(w, "_confirm_unfetched_download", lambda: "fetch")
+    fetched = []
+    monkeypatch.setattr(w, "_fetch_info", lambda: fetched.append(True))
+    w._add_download()
+    assert fetched == [True]
+    assert w._queue.jobs == []
+    # Cancel: nothing happens at all.
+    monkeypatch.setattr(w, "_confirm_unfetched_download", lambda: None)
+    w._add_download()
+    assert w._queue.jobs == []
+    # "Download with Best": the download starts with the defaults.
+    monkeypatch.setattr(w, "_confirm_unfetched_download", lambda: "download")
+    w._add_download()
+    QApplication.processEvents()
+    assert len(w._queue.jobs) == 1
+    w._queue.shutdown(wait=True, cancel_pending=True)
+
+
+def test_download_without_fetch_skips_the_guard_when_staged_or_audio(make_window, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    w = make_window()
+    w._url_input.setText("https://youtu.be/abc")
+
+    def _boom():
+        raise AssertionError("the guard must not appear here")
+
+    monkeypatch.setattr(w, "_confirm_unfetched_download", _boom)
+    # Staged: quality can still be picked before it starts, so no asking.
+    w._add_paused_cb.setChecked(True)
+    w._add_download()
+    QApplication.processEvents()
+    assert w._queue.jobs[0].status is JobStatus.HELD
+    # Audio-only: there is no quality to pick, so no asking either.
+    w._add_paused_cb.setChecked(False)
+    w._audio_chk.setChecked(True)
+    w._url_input.setText("https://youtu.be/def")
+    w._add_download()
+    QApplication.processEvents()
+    assert len(w._queue.jobs) == 2
+    w._queue.shutdown(wait=True, cancel_pending=True)
+
+
+def test_unfetched_guard_dialog_offers_both_choices(make_window):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    w = make_window()
+    w._url_input.setText("https://youtu.be/abc")
+    # Close the real dialog with Escape: that is Cancel, so nothing is queued.
+    QTimer.singleShot(200, lambda: QApplication.activeModalWidget().close())
+    w._add_download()
+    assert w._queue.jobs == []
+    w._queue.shutdown(wait=True, cancel_pending=True)
 
 
 def test_playlist_list_is_short_but_grows_with_its_tab(make_window):
