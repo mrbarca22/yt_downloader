@@ -141,6 +141,30 @@ class TestQualities:
         assert opts[1].selector == "18"
         assert "1080p" in opts[0].label
 
+    def test_format_labels_stay_short_for_dropdown_display(self):
+        fmts = [
+            {
+                "format_id": "313",
+                "height": 2160,
+                "vcodec": "vp09.00.10.08",
+                "acodec": "none",
+                "ext": "webm",
+                "format_note": "2160p, Premium content with extra description",
+            },
+            {
+                "format_id": "401",
+                "height": 2160,
+                "vcodec": "av01.0.12M.08",
+                "acodec": "none",
+                "ext": "mp4",
+                "format_note": "HDR",
+            },
+        ]
+        opts = ytcore.parse_formats(fmts)
+        assert opts[0].label == "2160p · WEBM · vp09"
+        assert opts[1].label == "2160p · MP4 · av01 · HDR"
+        assert all(len(o.label) <= 40 for o in opts)
+
     def test_generic_playlist_url_hints(self):
         assert ytcore.is_probably_playlist_url("https://example.com/album/test")
         assert ytcore.is_probably_playlist_url("https://youtube.com/watch?v=x&list=abc")

@@ -23,3 +23,9 @@
 - Added a separate Fetch Info concurrency limit and a unified Tools updater for yt-dlp, ffmpeg, and Deno.
 - Renamed held downloads to clearer Skip/Unskip actions.
 - Added Graphite Pro, Emerald Studio, Ivory Pro, and Sapphire Light themes.
+- Fixed Format dropdown display: shorter format labels and a popup that widens to fit the longest item instead of truncating it.
+- Added a custom app icon (assets/icon.png and assets/icon.ico); the Windows executable and the main window now use it.
+- Widened the Audio Format combo so mp3/m4a/opus display fully instead of being clipped.
+- Fixed the save-folder picker: the "New Folder" rename editor no longer clips the typed name halfway (the app-wide text-field padding was taller than a file-list row).
+- Settings numeric fields (font scale, parallel workers, info lookups, retries, speed limit, aria2c connections) are now fixed drop-down lists instead of spin boxes, and scrolling over them no longer changes their values by accident.
+- Reviewed all 13 original themes for contrast and readability: fixed dimmed/empty text, primary-button text on hover/pressed, and near-duplicate themes; also fixed the same empty-text contrast in Ivory Pro and Sapphire Light.
