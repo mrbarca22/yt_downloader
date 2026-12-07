@@ -64,6 +64,48 @@ def test_playlist_selections_persist_between_sessions(cfg, monkeypatch):
     assert settings.load_playlist_selection("https://example.com/album/x", 5) == [2, 5]
 
 
+def test_playlist_selection_shared_across_youtube_link_forms(cfg, monkeypatch):
+    monkeypatch.setattr(settings, "PLAYLIST_SELECTIONS_FILE", cfg.parent / "playlist_selections.json")
+    playlist_url = "https://www.youtube.com/playlist?list=PLTEST"
+    watch_url = "https://www.youtube.com/watch?v=abc123&list=PLTEST&index=2"
+    music_url = "https://music.youtube.com/watch?v=abc123&list=PLTEST"
+    settings.save_playlist_selection(playlist_url, [1, 3, 5])
+    assert settings.load_playlist_selection(watch_url, 5) == [1, 3, 5]
+    assert settings.load_playlist_selection(music_url, 5) == [1, 3, 5]
+    # And the other way round: saving under a watch link restores under the playlist link.
+    settings.save_playlist_selection(watch_url, [2, 4])
+    assert settings.load_playlist_selection(playlist_url, 5) == [2, 4]
+    # A different playlist is still a different selection.
+    assert settings.load_playlist_selection("https://www.youtube.com/playlist?list=PLOTHER", 5) is None
+    # Selections saved before the playlist-id key existed (raw URL as the key)
+    # still load when the same link form is pasted again.
+    legacy_file = cfg.parent / "playlist_selections.json"
+    legacy_file.write_text(
+        json.dumps({"https://www.youtube.com/playlist?list=PLOLD": [1, 4]}), encoding="utf-8"
+    )
+    assert settings.load_playlist_selection("https://www.youtube.com/playlist?list=PLOLD", 5) == [1, 4]
+
+
+def test_playlist_state_keeps_queued_items_separate_from_ticks(cfg, monkeypatch):
+    monkeypatch.setattr(settings, "PLAYLIST_SELECTIONS_FILE", cfg.parent / "playlist_selections.json")
+    url = "https://www.youtube.com/playlist?list=PLTEST"
+    settings.save_playlist_selection(url, [], queued=[1, 2, 3])
+    assert settings.load_playlist_state(url, 5) == ([], [1, 2, 3])
+    # Queued items are never also ticked, even if saved that way.
+    settings.save_playlist_selection(url, [1, 4, 5], queued=[1, 2, 3])
+    assert settings.load_playlist_state(url, 5) == ([4, 5], [1, 2, 3])
+    assert settings.load_playlist_selection(url, 5) == [4, 5]
+    # Indices past the end of a shorter playlist are dropped.
+    assert settings.load_playlist_state(url, 4) == ([4], [1, 2, 3])
+    # Closing the card forgets the queued marks but keeps the ticks.
+    settings.clear_playlist_queued(url)
+    assert settings.load_playlist_state(url, 5) == ([4, 5], [])
+    # Entries written before queued tracking are plain lists: ticks, nothing queued.
+    legacy_file = cfg.parent / "playlist_selections.json"
+    legacy_file.write_text(json.dumps({"https://example.com/album/z": [2, 5]}), encoding="utf-8")
+    assert settings.load_playlist_state("https://example.com/album/z", 5) == ([2, 5], [])
+
+
 def test_corrupt_json_falls_back_to_defaults(cfg):
     cfg.parent.mkdir(parents=True)
     cfg.write_text("{not json")

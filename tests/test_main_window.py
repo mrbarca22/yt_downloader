@@ -170,6 +170,90 @@ def test_dense_selection_is_mapped_to_source_positions(make_window):
     assert w._to_source_items("2", url, True) == "2"
 
 
+def test_playlist_ticks_survive_restart_under_another_link_form(make_window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    monkeypatch.setattr(settings, "PLAYLIST_SELECTIONS_FILE", tmp_path / "playlist_selections.json")
+    url_playlist = "https://www.youtube.com/playlist?list=PLTEST"
+    url_watch = "https://www.youtube.com/watch?v=abc123&list=PLTEST&index=2"
+
+    def mk():
+        return ytcore.MediaInfo(
+            title="pl", uploader=None, is_playlist=True, count=5, qualities=[],
+            entries=[ytcore.PlaylistItem(i, f"t{i}", f"https://x/{i}", None, i) for i in range(1, 6)],
+        )
+
+    w = make_window()
+    w._on_info_loaded(url_playlist, mk())
+    QApplication.processEvents()
+    assert w._playlist_card.selected_indices() == [1, 2, 3, 4, 5]
+    rows = w._playlist_card._rows
+    rows[1].setCheckState(Qt.CheckState.Unchecked)
+    rows[3].setCheckState(Qt.CheckState.Unchecked)
+    QApplication.processEvents()
+    assert w._playlist_card.selected_indices() == [1, 3, 5]
+    w._queue.shutdown(wait=True, cancel_pending=True)
+    w.deleteLater()
+    QApplication.processEvents()
+
+    # "Restart": a fresh window, same settings folder, same playlist pasted
+    # as a watch link instead of a playlist link.
+    w2 = make_window()
+    w2._on_info_loaded(url_watch, mk())
+    QApplication.processEvents()
+    assert w2._playlist_card.selected_indices() == [1, 3, 5]
+
+
+def test_split_playlist_keeps_queued_items_greyed_out_after_restart(make_window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    monkeypatch.setattr(settings, "PLAYLIST_SELECTIONS_FILE", tmp_path / "playlist_selections.json")
+    url = "https://www.youtube.com/playlist?list=PLTEST"
+
+    def mk():
+        return ytcore.MediaInfo(
+            title="pl", uploader=None, is_playlist=True, count=5, qualities=[],
+            entries=[ytcore.PlaylistItem(i, f"t{i}", f"https://x/{i}", None, i) for i in range(1, 6)],
+        )
+
+    w = make_window()
+    w._url_input.setText(url)
+    w._on_info_loaded(url, mk())
+    QApplication.processEvents()
+    card = w._playlist_card
+    # Split: download 1-3 first, leave 4-5 for later.
+    card._rows[3].setCheckState(Qt.CheckState.Unchecked)
+    card._rows[4].setCheckState(Qt.CheckState.Unchecked)
+    QApplication.processEvents()
+    w._add_download()
+    QApplication.processEvents()
+    assert card.queued_indices() == [1, 2, 3]
+    assert card.selected_indices() == []
+    w._queue.shutdown(wait=True, cancel_pending=True)
+    w.deleteLater()
+    QApplication.processEvents()
+
+    # "Restart": the queued part comes back greyed out, the rest unticked.
+    w2 = make_window()
+    w2._url_input.setText(url)
+    w2._on_info_loaded(url, mk())
+    QApplication.processEvents()
+    card2 = w2._playlist_card
+    assert card2.queued_indices() == [1, 2, 3]
+    assert card2.selected_indices() == []
+    # Select All only picks what is left; queueing it finishes the playlist.
+    card2.select_all()
+    QApplication.processEvents()
+    assert card2.selected_indices() == [4, 5]
+    w2._add_download()
+    QApplication.processEvents()
+    assert card2.queued_indices() == [1, 2, 3, 4, 5]
+    # Closing the card forgets the queued marks so the playlist can start over.
+    w2._close_playlist()
+    assert settings.load_playlist_state(url, 5) == ([], [])
+    w2._queue.shutdown(wait=True, cancel_pending=True)
+
+
 def test_update_button_hidden_in_frozen_build(make_window, monkeypatch):
     monkeypatch.setattr("sys.frozen", True, raising=False)
     w = make_window()

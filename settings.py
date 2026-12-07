@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 APP_DIR_NAME = "yt_downloader_gui"
 _LEGACY_SETTINGS_FILE = Path.home() / ".config" / APP_DIR_NAME / "settings.json"
@@ -284,43 +285,129 @@ def load_jobs() -> list[dict]:
     return [j for j in raw if isinstance(j, dict) and isinstance(j.get("url"), str) and j["url"]]
 
 
-def _load_playlist_selections() -> dict[str, list[int]]:
+def _clean_indices(raw) -> list[int]:
+    if not isinstance(raw, list):
+        return []
+    return sorted({int(i) for i in raw if isinstance(i, int) and i > 0})
+
+
+def _load_playlist_selections() -> dict[str, dict[str, list[int]]]:
+    """Saved playlist state per key: {"selected": [...], "queued": [...]}.
+
+    Entries written before queued items were tracked are plain lists and
+    read back as selections with nothing queued.
+    """
     try:
         raw = json.loads(PLAYLIST_SELECTIONS_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(raw, dict):
         return {}
-    out: dict[str, list[int]] = {}
-    for url, indices in raw.items():
-        if not isinstance(url, str) or not isinstance(indices, list):
+    out: dict[str, dict[str, list[int]]] = {}
+    for url, entry in raw.items():
+        if not isinstance(url, str):
             continue
-        clean = sorted({int(i) for i in indices if isinstance(i, int) and i > 0})
-        out[url] = clean
+        if isinstance(entry, list):
+            out[url] = {"selected": _clean_indices(entry), "queued": []}
+        elif isinstance(entry, dict):
+            out[url] = {
+                "selected": _clean_indices(entry.get("selected")),
+                "queued": _clean_indices(entry.get("queued")),
+            }
     return out
 
 
-def load_playlist_selection(url: str, total: int) -> list[int] | None:
-    """Saved 1-based playlist ticks for `url`, or None when this playlist was never customised."""
-    saved = _load_playlist_selections().get((url or "").strip())
-    if saved is None:
-        return None
-    return [i for i in saved if i <= total]
-
-
-def save_playlist_selection(url: str, indices: list[int]) -> None:
-    """Remember playlist ticks between sessions (best effort; never blocks the GUI)."""
-    key = (url or "").strip()
-    if not key:
-        return
-    data = _load_playlist_selections()
-    data[key] = sorted({int(i) for i in indices if int(i) > 0})
+def _write_playlist_selections(data: dict[str, dict[str, list[int]]]) -> None:
     try:
         atomic_write_private_text(
             PLAYLIST_SELECTIONS_FILE, json.dumps(data, indent=1, ensure_ascii=False)
         )
     except OSError as exc:
         log.warning("Could not save playlist selection: %s", exc)
+
+
+def _playlist_key(url: str) -> str:
+    """Stable key for a playlist's saved ticks.
+
+    YouTube serves the same playlist under several link forms
+    (playlist?list=..., watch?v=...&list=..., music.youtube.com, ...),
+    so the raw link text must not be the key: re-pasting the same
+    playlist in another form would otherwise look brand new and its
+    saved ticks would be lost. The playlist's `list` id is the key
+    when the URL has one; anything without it keeps the plain URL.
+    """
+    text = (url or "").strip()
+    try:
+        list_ids = parse_qs(urlsplit(text).query).get("list") or []
+    except ValueError:
+        list_ids = []
+    if list_ids and list_ids[0]:
+        return f"playlist:{list_ids[0]}"
+    return text
+
+
+def load_playlist_state(url: str, total: int) -> tuple[list[int], list[int]] | None:
+    """Saved state for `url`: (1-based ticked indices, 1-based already-queued indices).
+
+    Returns None when this playlist was never customised. Queued items are
+    never also ticked: they were already sent to the queue, so on the next
+    fetch they come back greyed out instead of checked.
+    """
+    data = _load_playlist_selections()
+    entry = data.get(_playlist_key(url))
+    if entry is None:
+        # Selections saved before the playlist-id key existed.
+        entry = data.get((url or "").strip())
+    if entry is None:
+        return None
+    queued = [i for i in entry["queued"] if i <= total]
+    selected = [i for i in entry["selected"] if i <= total and i not in set(queued)]
+    return selected, queued
+
+
+def load_playlist_selection(url: str, total: int) -> list[int] | None:
+    """Saved 1-based playlist ticks for `url`, or None when this playlist was never customised."""
+    state = load_playlist_state(url, total)
+    return None if state is None else state[0]
+
+
+def save_playlist_selection(url: str, indices: list[int], queued: list[int] = ()) -> None:
+    """Remember playlist ticks (and which items are already queued) between sessions.
+
+    Best effort; never blocks the GUI. Queued items are stored alongside the
+    ticks so splitting a playlist across sessions keeps working: on the next
+    fetch they come back greyed out instead of ticked again.
+    """
+    key = _playlist_key(url)
+    if not key:
+        return
+    queued_clean = {int(i) for i in queued if int(i) > 0}
+    # A queued item is never also ticked, even if the caller passes it in both.
+    selected_clean = {int(i) for i in indices if int(i) > 0} - queued_clean
+    data = _load_playlist_selections()
+    data[key] = {"selected": sorted(selected_clean), "queued": sorted(queued_clean)}
+    # Drop the old raw-URL entry for this same playlist, if one exists.
+    raw_key = (url or "").strip()
+    if raw_key != key:
+        data.pop(raw_key, None)
+    _write_playlist_selections(data)
+
+
+def clear_playlist_queued(url: str) -> None:
+    """Forget which items of `url` were already queued (closing the playlist card).
+
+    The tick selection is kept; only the greyed-out marks go away, so the
+    playlist can be picked from scratch on the next fetch.
+    """
+    key = _playlist_key(url)
+    if not key:
+        return
+    data = _load_playlist_selections()
+    entry = data.get(key) or data.get((url or "").strip())
+    if entry is None or not entry["queued"]:
+        return
+    entry["queued"] = []
+    _write_playlist_selections(data)
 
 
 def clear_archive_file(path: str | os.PathLike) -> None:

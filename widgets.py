@@ -806,6 +806,10 @@ class PlaylistSelectorCard(QFrame):
             if self._is_checked(it) and self._row_index(it) not in self._queued
         ]
 
+    def queued_indices(self) -> list[int]:
+        """1-based indices of the items already sent to the queue (greyed out)."""
+        return sorted(self._queued)
+
     def mark_queued(self, indices: list[int]) -> None:
         """Grey out items that were just queued so the rest can be picked and queued next."""
         wanted = set(indices) - self._queued
@@ -831,6 +835,7 @@ class PlaylistSelectorCard(QFrame):
         playlist_title: str,
         items: list[ytcore.PlaylistItem],
         selected_indices: list[int] | None = None,
+        queued_indices: list[int] | None = None,
     ) -> None:
         self._syncing = True
         self._list.setUpdatesEnabled(False)
@@ -844,6 +849,7 @@ class PlaylistSelectorCard(QFrame):
             self._total = len(items)
             self._playlist_title_raw = playlist_title or ""
             self._show_title()
+            queued = set(queued_indices or [])
 
             for p_item in items:
                 dur_s = human_duration(p_item.duration)
@@ -854,12 +860,18 @@ class PlaylistSelectorCard(QFrame):
                 row.setToolTip(label_txt)
                 row.setData(_ROLE_INDEX, p_item.index)
                 row.setData(_ROLE_SEARCH, f"{p_item.index} {p_item.title}".lower())
+                is_queued = p_item.index in queued
+                if is_queued:
+                    self._queued.add(p_item.index)
                 wanted = selected_indices is None or p_item.index in selected_indices
                 row.setCheckState(
                     Qt.CheckState.Checked
-                    if wanted and not ytcore.is_unavailable_title(p_item.title)
+                    if wanted and not is_queued and not ytcore.is_unavailable_title(p_item.title)
                     else Qt.CheckState.Unchecked
                 )
+                if is_queued:
+                    row.setFlags(Qt.ItemFlag.NoItemFlags)  # not clickable, drawn dimmed
+                    row.setText(f"{label_txt}   ✓ queued")
                 self._list.addItem(row)
                 self._rows.append(row)
             self._apply_filter(self._filter_edit.text())
