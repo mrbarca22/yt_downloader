@@ -99,6 +99,34 @@ def test_status_badges_and_table_colors_are_readable():
         assert contrast_ratio(colors["text"], colors["track"]) >= 4.5, key
 
 
+def test_selected_queue_row_text_is_readable_in_every_theme():
+    """Selected queue rows must stay readable: the selection tint is pale on
+    light themes, so their text is the dark title colour, not white on-accent.
+    """
+    from theme import THEME_KEYS, contrast_ratio
+
+    def blend(rgba, base):
+        r, g, b, a = (float(v) for v in rgba)
+        base = base.lstrip("#")
+        br, bg, bb = (int(base[i : i + 2], 16) for i in (0, 2, 4))
+        out = tuple(round(c * a + bc * (1 - a)) for c, bc in ((r, br), (g, bg), (b, bb)))
+        return f"#{out[0]:02x}{out[1]:02x}{out[2]:02x}"
+
+    for key in THEME_KEYS:
+        css = build_stylesheet(0, key)
+        queue = re.search(r"QTreeWidget#Queue \{([^}]*)\}", css).group(1)
+        bases = [
+            re.search(r"background-color: (#[0-9a-fA-F]{6})", queue).group(1),
+            re.search(r"alternate-background-color: (#[0-9a-fA-F]{6})", queue).group(1),
+        ]
+        rule = re.search(r"QTreeWidget#Queue::item:selected \{([^}]*)\}", css).group(1)
+        rgba = re.search(r"background-color: rgba\((\d+), (\d+), (\d+), (\d+)\)", rule)
+        sel_fg = re.search(r"(?<!-)color: (#[0-9a-fA-F]{6})", rule).group(1)
+        for base in bases:
+            sel_bg = blend((*rgba.groups()[:3], int(rgba.group(4)) / 255), base)
+            assert contrast_ratio(sel_fg, sel_bg) >= 4.5, (key, sel_fg, sel_bg, base)
+
+
 def test_all_selectable_themes_build_distinct_valid_stylesheets():
     from theme import TABLE_COLORS, THEME_KEYS, normalize_theme
 

@@ -125,7 +125,7 @@ def default_settings() -> dict:
         "fetch_workers": 2,
         "font_scale": 0,
         "audio_only": False,
-        "add_paused": False,  # stage new downloads paused (Skipped) instead of starting them
+        "add_paused": False,  # stage new downloads paused (On hold) instead of starting them
         "audio_format": "mp3",
         "save_thumbnail": True,
         "embed_thumbnail": False,

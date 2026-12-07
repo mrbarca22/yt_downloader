@@ -39,6 +39,17 @@ def on_accent_for(accent: str) -> str:
     return "#ffffff" if contrast_ratio("#ffffff", accent) >= contrast_ratio("#111827", accent) else "#111827"
 
 
+def _blend_over(rgba: str, base: str) -> str:
+    """Blend an rgba(R, G, B, A) colour over a #rrggbb base colour (alpha 0-255)."""
+    parts = rgba.removeprefix("rgba(").removesuffix(")").split(",")
+    r, g, b = (float(v) for v in parts[:3])
+    a = float(parts[3]) / 255
+    base = base.lstrip("#")
+    br, bg, bb = (int(base[i : i + 2], 16) for i in (0, 2, 4))
+    out = tuple(round(c * a + bc * (1 - a)) for c, bc in ((r, br), (g, bg), (b, bb)))
+    return f"#{out[0]:02x}{out[1]:02x}{out[2]:02x}"
+
+
 def _icon_files(theme: str, arrow: str, check: str = "#ffffff") -> dict[str, str]:
     """Write the small SVG glyphs QSS needs (tick, arrows) once and return name -> QSS url path.
 
@@ -716,6 +727,16 @@ def build_stylesheet(scale: int = 0, theme: str = "dark") -> str:
         }
 
     p["on_accent"] = on_accent_for(p["accent"])
+    # Selected-row text: the selection tint is pale on light themes and dark on
+    # dark ones, so neither white nor dark text is right everywhere — pick the
+    # one that reads better on the tint as blended over both row backgrounds
+    # (field and alt_row). White on the pale tint is ~1.5:1 and unreadable;
+    # nordic's dark on-accent was likewise unreadable on its teal tint.
+    _sel_bgs = (_blend_over(p["sel_bg"], p["field"]), _blend_over(p["sel_bg"], p["alt_row"]))
+    p["sel_fg"] = max(
+        (p["title_fg"], p["on_accent"]),
+        key=lambda fg: min(contrast_ratio(fg, bg) for bg in _sel_bgs),
+    )
     icons = _icon_files(th, p["arrow"], p["on_accent"])
 
     def img(selector: str, name: str) -> str:
@@ -1127,6 +1148,7 @@ QTreeWidget#Queue::item:hover {{
 }}
 QTreeWidget#Queue::item:selected {{
     background-color: {p["sel_bg"]};
+    color: {p["sel_fg"]};
 }}
 QHeaderView::section {{
     background-color: {p["header_bg"]};
@@ -1170,7 +1192,7 @@ STATUS_STYLES = {
     JobStatus.PENDING: ("PENDING", "#94a3b8", "#1e293b"),
     JobStatus.RUNNING: ("DOWNLOADING", "#38bdf8", "#0c2d48"),
     JobStatus.PAUSED: ("PAUSED", "#c084fc", "#2e1065"),
-    JobStatus.HELD: ("SKIPPED", "#9ca3af", "#262626"),
+    JobStatus.HELD: ("ON HOLD", "#9ca3af", "#262626"),
     JobStatus.DONE: ("COMPLETED", "#34d399", "#063b2d"),
     JobStatus.FAILED: ("FAILED", "#fb7185", "#3f121d"),
     JobStatus.CANCELLED: ("CANCELLED", "#fbbf24", "#3b2a0a"),
@@ -1181,7 +1203,7 @@ STATUS_STYLES_LIGHT = {
     JobStatus.PENDING: ("PENDING", "#475569", "#e2e8f0"),
     JobStatus.RUNNING: ("DOWNLOADING", "#0369a1", "#e0f2fe"),
     JobStatus.PAUSED: ("PAUSED", "#7e22ce", "#f3e8ff"),
-    JobStatus.HELD: ("SKIPPED", "#475569", "#f1f5f9"),
+    JobStatus.HELD: ("ON HOLD", "#475569", "#f1f5f9"),
     JobStatus.DONE: ("COMPLETED", "#047857", "#d1fae5"),
     JobStatus.FAILED: ("FAILED", "#be123c", "#ffe4e6"),
     JobStatus.CANCELLED: ("CANCELLED", "#b45309", "#fef3c7"),

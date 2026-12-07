@@ -508,6 +508,82 @@ def test_page_fits_a_short_screen_even_with_banner_and_playlist(make_window):
     assert not w._page_scroll.verticalScrollBar().isVisible()
 
 
+def test_compact_mode_in_normal_window_and_full_mode_when_maximized(make_window, monkeypatch):
+    """Non-maximized windows use the compact URL card (inline label, small
+    thumbnail); maximizing restores the roomy layout, restoring goes back."""
+    from PySide6.QtCore import QSize
+
+    w = make_window()
+    # Offscreen windows are not maximized, so compact mode is on from startup.
+    assert w._compact_mode is True
+    assert w._url_row.indexOf(w._url_title) == 0
+    assert w._url_lay.indexOf(w._url_title) == -1
+    assert w._thumb_preview.size() == QSize(96, 54)
+    monkeypatch.setattr(w, "isMaximized", lambda: True)
+    w._apply_compact_mode()
+    assert w._compact_mode is False
+    assert w._url_lay.indexOf(w._url_title) == 0
+    assert w._url_row.indexOf(w._url_title) == -1
+    assert w._thumb_preview.size() == QSize(128, 72)
+    monkeypatch.setattr(w, "isMaximized", lambda: False)
+    w._apply_compact_mode()
+    assert w._compact_mode is True
+    assert w._url_row.indexOf(w._url_title) == 0
+
+
+def _fake_thumb_png():
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtGui import QPixmap
+
+    pix = QPixmap(320, 180)
+    pix.fill(Qt.GlobalColor.red)
+    buf = QBuffer()
+    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+    pix.save(buf, "PNG")
+    return bytes(buf.data())
+
+
+def test_thumbnail_is_rescaled_when_the_compact_mode_changes(make_window, monkeypatch):
+    from PySide6.QtCore import QSize
+
+    w = make_window()
+    url = "https://youtu.be/abc"
+    w._fetched_url = url
+    w._on_thumb_loaded(url, _fake_thumb_png())
+    assert w._thumb_preview.pixmap().size() == QSize(96, 54)
+    monkeypatch.setattr(w, "isMaximized", lambda: True)
+    w._apply_compact_mode()
+    assert w._thumb_preview.pixmap().size() == QSize(128, 72)
+    monkeypatch.setattr(w, "isMaximized", lambda: False)
+    w._apply_compact_mode()
+    assert w._thumb_preview.pixmap().size() == QSize(96, 54)
+
+
+def test_page_fits_a_short_screen_with_thumbnail_in_compact_mode(make_window):
+    """The thumbnail is what tipped the page over in normal mode: with it
+    visible the compact card must still fit a 1366x768 window."""
+    from PySide6.QtWidgets import QApplication
+
+    w = make_window()
+    w._warn_banner.show()
+    url = "https://www.youtube.com/playlist?list=PL1"
+    w._url_input.setText(url)
+    w._on_info_loaded(
+        url,
+        ytcore.MediaInfo(
+            title="pl", uploader=None, is_playlist=True, count=5, qualities=[],
+            entries=_fake_playlist(5),
+        ),
+    )
+    w._on_thumb_loaded(url, _fake_thumb_png())
+    w.resize(1366, 768)
+    w.show()
+    QApplication.processEvents()
+    page = w._page_scroll.widget()
+    assert page.sizeHint().height() <= w._page_scroll.viewport().height()
+    assert not w._page_scroll.verticalScrollBar().isVisible()
+
+
 def test_quality_and_format_tooltips_explain_the_override(make_window):
     w = make_window()
     assert "Auto" in w._quality_cb.toolTip()
@@ -526,7 +602,7 @@ def test_add_paused_stages_a_job_without_starting_it(make_window, monkeypatch):
     assert len(w._queue.jobs) == 1
     job = w._queue.jobs[0]
     assert job.status is JobStatus.HELD
-    # Releasing it (Unskip) starts the download for real.
+    # Releasing it (Start) starts the download for real.
     assert w._queue.release(job.id)
     assert _wait(lambda: job.status is JobStatus.DONE)
     # Unchecked again, the next add starts right away (the guard is answered here).
@@ -1081,12 +1157,12 @@ def test_hold_and_release_from_the_queue_and_counters(make_window, monkeypatch):
     job = _paused_job(w)
     w._hold_job(job.id)
     assert job.status is JobStatus.HELD
-    assert _wait(lambda: "SKIPPED" in w._queue_table._rows[job.id].text(2))
-    assert "Skipped: 1" in w._summary_lbl.text()
+    assert _wait(lambda: "ON HOLD" in w._queue_table._rows[job.id].text(2))
+    assert "On hold: 1" in w._summary_lbl.text()
     assert w._overall_bar.format() == "No downloads"  # skipped jobs aren't part of the overall progress
     w._release_job(job.id)
     assert _wait(lambda: job.status is JobStatus.DONE)
-    assert "Skipped" not in w._summary_lbl.text()
+    assert "On hold" not in w._summary_lbl.text()
 
 
 def test_held_jobs_do_not_block_the_power_action(make_window):
@@ -1133,12 +1209,12 @@ def test_action_bar_follows_the_selected_download(make_window):
     assert table.selected_job_ids() == [980]  # the first row is selected for you
     labels = {b.text(): b.isEnabled() for b in bar._buttons}
     assert labels["Resume"] and labels["Cancel"] and labels["Quality / Subtitles..."]
-    assert labels["File Name..."] and labels["Skip"] and labels["Remove"]
+    assert labels["File Name..."] and labels["Hold"] and labels["Remove"]
     assert not labels["Retry"] and not labels["Split Playlist"]
 
     job.status = JobStatus.HELD
     table.update_from_job(job)
-    assert any(b.text() == "Unskip" and b.isEnabled() for b in bar._buttons)
+    assert any(b.text() == "Start" and b.isEnabled() for b in bar._buttons)
 
     job.status = JobStatus.RUNNING
     table.update_from_job(job)
