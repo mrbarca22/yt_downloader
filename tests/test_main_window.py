@@ -480,40 +480,54 @@ def test_page_scrolls_instead_of_forcing_the_window_taller(make_window):
     assert w.minimumHeight() <= 480  # no longer stretched past the screen to fit every row
 
 
-def test_playlist_list_is_large_and_grows(make_window):
+def test_playlist_list_is_short_but_grows_with_its_tab(make_window):
     w = make_window()
     lst = w._playlist_card._list
-    assert lst.minimumHeight() >= 240
-    assert lst.maximumHeight() > 10_000  # the old 260px cap is gone, so it grows when maximised
+    # ~5 rows by default, but no cap: on its own tab the list grows with the
+    # window instead of pushing the main page taller.
+    assert lst.minimumHeight() == 150
+    assert lst.maximumHeight() > 10_000
 
 
-def test_wide_window_puts_playlist_and_queue_side_by_side(make_window):
+def test_playlist_opens_in_its_own_tab(make_window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    monkeypatch.setattr(settings, "PLAYLIST_SELECTIONS_FILE", tmp_path / "playlist_selections.json")
     w = make_window()
-    w.resize(w.WIDE_MIN_WIDTH + 200, 900)
-    w._wide = None
-    w._apply_wide_layout()
-    grid = w._body_grid
-    assert grid.getItemPosition(grid.indexOf(w._playlist_card))[:2] == (0, 0)
-    assert grid.getItemPosition(grid.indexOf(w._queue_card))[:2] == (0, 1)
-    w.resize(900, 900)
-    w._apply_wide_layout()
-    assert grid.getItemPosition(grid.indexOf(w._queue_card))[:2] == (1, 0)
-
-
-def test_empty_playlist_slot_does_not_reserve_space(make_window):
-    w = make_window()
-    grid = w._body_grid
-    for width, wide in ((w.WIDE_MIN_WIDTH + 200, True), (900, False)):
-        w.resize(width, 900)
-        w._wide = None
-        w._apply_wide_layout()
-        w._playlist_card.hide()
-        w._apply_body_stretch()
-        slot = grid.columnStretch(0) if wide else grid.rowStretch(0)
-        assert slot == 0  # nothing loaded: the queue takes the whole page
-        w._playlist_card.show()
-        w._apply_body_stretch()
-        assert (grid.columnStretch(0) if wide else grid.rowStretch(0)) > 0
+    tabs = w._body_tabs
+    assert tabs.count() == 1 and tabs.tabText(0) == "Queue"  # no playlist yet
+    url = "https://www.youtube.com/playlist?list=PL1"
+    w._url_input.setText(url)
+    w._on_info_loaded(
+        url,
+        ytcore.MediaInfo(
+            title="pl", uploader=None, is_playlist=True, count=3, qualities=[],
+            entries=_fake_playlist(3),
+        ),
+    )
+    QApplication.processEvents()
+    assert tabs.count() == 2
+    assert tabs.tabText(1) == "Playlist"
+    assert tabs.currentWidget() is w._playlist_card
+    assert not w._playlist_card.isHidden() and w._playlist_card.total == 3
+    # Fetching a single video again removes the tab.
+    w._on_info_loaded(url, _info_with_subs())
+    QApplication.processEvents()
+    assert tabs.count() == 1 and tabs.currentIndex() == 0
+    # And closing the playlist removes it too.
+    w._on_info_loaded(
+        url,
+        ytcore.MediaInfo(
+            title="pl", uploader=None, is_playlist=True, count=3, qualities=[],
+            entries=_fake_playlist(3),
+        ),
+    )
+    QApplication.processEvents()
+    assert tabs.count() == 2
+    w._close_playlist()
+    QApplication.processEvents()
+    assert tabs.count() == 1
+    assert w._playlist_card.isHidden() and w._playlist_card.total == 0
 
 
 def test_playlist_buttons_sit_in_one_row_below_the_title(make_window):

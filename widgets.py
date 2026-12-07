@@ -765,7 +765,9 @@ class PlaylistSelectorCard(QFrame):
         # with thousands of entries. The check box is drawn from the item's check state; a click
         # anywhere on the row toggles it.
         self._list = QListWidget()
-        self._list.setMinimumHeight(260)  # roughly ten rows, and it grows with the window
+        # Short by default (~5 rows) but uncapped: the list lives on its own
+        # tab now, so it grows with the window instead of pushing the page taller.
+        self._list.setMinimumHeight(150)
         self._list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._list.setUniformItemSizes(True)
         self._list.setWordWrap(False)
