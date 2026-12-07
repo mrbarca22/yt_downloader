@@ -161,7 +161,7 @@ class Job:
             playlist_indices=playlist_indices or None,
         )
         if data.get("held") is True:
-            job._settle(JobStatus.HELD, "Skipped")
+            job._settle(JobStatus.HELD, "On hold")
         else:
             job._settle(JobStatus.PAUSED, "Paused (restored)")
         return job
@@ -233,7 +233,7 @@ class DownloadQueue:
             job = Job(id=next(_JOB_IDS), url=url, output_dir=str(output_dir), label=label, options=options)
             self._jobs.append(job)
             if hold:
-                job._settle(JobStatus.HELD, "Skipped")
+                job._settle(JobStatus.HELD, "On hold")
             else:
                 job._future = self._pool.submit(self._run, job)
         self._notify(job)
@@ -295,7 +295,7 @@ class DownloadQueue:
             job._pause.clear()
             job._future = None
             job.error = None
-            job._settle(JobStatus.HELD, "Skipped")
+            job._settle(JobStatus.HELD, "On hold")
         self._notify(job)
         return True
 

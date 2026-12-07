@@ -523,8 +523,8 @@ class QueueTable(QTreeWidget):
         add("resume", "Resume", (JobStatus.PAUSED,), self.resume_requested)
         add("cancel", "Cancel", (*active, JobStatus.PAUSED), self.cancel_requested)
         add("retry", "Retry", (JobStatus.FAILED, JobStatus.CANCELLED), self.retry_requested)
-        add("hold", "Skip", idle_states, self.hold_requested)
-        add("release", "Unskip", (JobStatus.HELD,), self.release_requested)
+        add("hold", "Hold", idle_states, self.hold_requested)
+        add("release", "Start", (JobStatus.HELD,), self.release_requested)
 
         first = jobs[0]
         single = len(jobs) == 1
@@ -582,11 +582,11 @@ class JobActionBar(QWidget):
         (("options",), "Quality / Subtitles..."),
         (("rename",), "File Name..."),
         (("split",), "Split Playlist"),
-        (("hold", "release"), "Skip"),
+        (("hold", "release"), "Hold"),
         (("folder",), "Open Folder"),
         (("remove",), "Remove"),
     )
-    _LABELS = {"pause": "Pause", "resume": "Resume", "hold": "Skip", "release": "Unskip"}
+    _LABELS = {"pause": "Pause", "resume": "Resume", "hold": "Hold", "release": "Start"}
 
     def __init__(self, table: QueueTable) -> None:
         super().__init__()

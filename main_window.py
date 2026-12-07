@@ -218,6 +218,9 @@ class YTDownloaderWindow(QMainWindow):
         self._sync_audio_widgets(self._audio_chk.isChecked())
         self._apply_appearance(self._theme, self._font_scale, persist=False)
         self._apply_tooltips()
+        self._thumb_pixmap = None
+        self._compact_mode = None
+        self._apply_compact_mode()
         self._run_dependency_check()
         self._restore_unfinished_jobs()
         self._update_counters()
@@ -244,6 +247,8 @@ class YTDownloaderWindow(QMainWindow):
         super().changeEvent(event)
         if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
             self._autofill_from_clipboard()
+        elif event.type() == QEvent.Type.WindowStateChange:
+            self._apply_compact_mode()
 
     def _autofill_from_clipboard(self) -> None:
         """Put a link from the clipboard into the empty URL box (once per link) when the option is on."""
@@ -329,6 +334,44 @@ class YTDownloaderWindow(QMainWindow):
         self._equalize_option_widths()
         self._fit_card_heights()
         self._fit_option_tabs()
+
+    def _rescale_thumb(self) -> None:
+        """Re-scale the fetched thumbnail to the preview label's current size."""
+        pix = getattr(self, "_thumb_pixmap", None)
+        if pix is None or pix.isNull():
+            return
+        self._thumb_preview.setPixmap(
+            pix.scaled(
+                self._thumb_preview.size(),
+                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+
+    def _apply_compact_mode(self) -> None:
+        """Compact the URL card while the window is not maximized; maximized keeps the roomy layout.
+
+        In normal mode the "Video or playlist" label moves next to the field
+        (like the slim-strip pairs) and the thumbnail shrinks from 128x72 to
+        96x54, freeing ~40px of page height so the page fits without scrolling.
+        Maximized windows are untouched.
+        """
+        if not hasattr(self, "_url_title"):
+            return
+        compact = not self.isMaximized()
+        if compact == self._compact_mode:
+            return
+        self._compact_mode = compact
+        if compact:
+            self._url_row.insertWidget(0, self._url_title)
+            self._thumb_preview.setFixedSize(96, 54)
+        else:
+            self._url_lay.insertWidget(0, self._url_title)
+            self._thumb_preview.setFixedSize(128, 72)
+        self._rescale_thumb()
+        if not self._fit_pending:
+            self._fit_pending = True
+            QTimer.singleShot(0, self._fit_minimum_height)
 
     def _equalize_option_widths(self) -> None:
         """Give each group of options one common width so wrapped rows line up in tidy columns."""
@@ -483,6 +526,11 @@ class YTDownloaderWindow(QMainWindow):
 
         url_row = QHBoxLayout()
         url_row.setSpacing(10)
+        # Kept so the compact layout (non-maximized window) can move the title
+        # next to the field and move it back when maximized again.
+        self._url_title = url_title
+        self._url_lay = url_lay
+        self._url_row = url_row
 
         self._url_input = QLineEdit()
         self._url_input.setPlaceholderText("Paste a video, playlist, or album URL")
@@ -660,7 +708,7 @@ class YTDownloaderWindow(QMainWindow):
         self._add_paused_cb = QCheckBox("Add paused")
         self._add_paused_cb.setChecked(bool(self._settings.get("add_paused", False)))
         self._add_paused_cb.setToolTip(
-            "Add new downloads paused (Skipped) — start them later with Unskip"
+            "Add new downloads paused (On hold) — start them later with Start"
         )
         self._add_paused_cb.toggled.connect(lambda _on: self._persist_settings())
         strip_lay.addWidget(self._add_paused_cb)
@@ -1509,6 +1557,9 @@ class YTDownloaderWindow(QMainWindow):
             return
         pix = QPixmap()
         if pix.loadFromData(data):
+            # Keep the original so the compact layout can re-scale it when the
+            # preview label changes size.
+            self._thumb_pixmap = pix
             scaled = pix.scaled(
                 self._thumb_preview.size(),
                 Qt.AspectRatioMode.KeepAspectRatioByExpanding,
@@ -2192,9 +2243,9 @@ class YTDownloaderWindow(QMainWindow):
             f"{'Paused'}: {c[JobStatus.PAUSED]}   •   "
             f"{'Done'}: {c[JobStatus.DONE]}   •   "
             f"{'Failed'}: {c[JobStatus.FAILED]}"
-            + (f"   •   Skipped: {c[JobStatus.HELD]}" if c[JobStatus.HELD] else "")
+            + (f"   •   On hold: {c[JobStatus.HELD]}" if c[JobStatus.HELD] else "")
         )
-        jobs = [j for j in self._queue.jobs if j.status is not JobStatus.HELD]  # skipped ones don't count
+        jobs = [j for j in self._queue.jobs if j.status is not JobStatus.HELD]  # held ones don't count
         if jobs:
             overall = sum(100.0 if j.status is JobStatus.DONE else j.progress for j in jobs) / len(jobs)
             self._overall_bar.setValue(int(overall))
