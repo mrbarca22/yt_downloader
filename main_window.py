@@ -53,6 +53,7 @@ from settings import (
     save_jobs,
     save_playlist_selection,
     save_settings,
+    unmark_playlist_queued,
     validate_settings,
 )
 from theme import build_stylesheet, normalize_theme
@@ -1731,6 +1732,12 @@ class YTDownloaderWindow(QMainWindow):
             custom_template=str(self._settings.get("custom_template", "")),
             custom_filename=(self._custom_name_input.text().strip() or None) if clear_inputs else None,
         )
+        if from_card:
+            # Remember which card items this job covers, so removing it from
+            # the queue can free exactly those items again (see
+            # _forget_removed_playlist_marks). Jobs queued without the card
+            # created no queued marks, so they carry nothing to free.
+            job.playlist_indices = list(sel_indices)
         if self._fetched_info is not None and self._fetched_url == url:
             self._job_info[job.id] = self._fetched_info
         self._persist_settings()
@@ -1833,15 +1840,88 @@ class YTDownloaderWindow(QMainWindow):
             self._refresh_details()
         self._apply_pending_workers()
 
+    def _spec_indices_or_all(self, spec: str, url: str) -> set[int] | None:
+        """Dense card indices for a yt-dlp playlist-items spec, or None to free the whole playlist.
+
+        Used only for jobs queued before playlist_indices existed: their spec
+        is the only record of what they covered. When the playlist card is
+        open, the total is known, so open-ended ranges expand correctly and
+        source positions are translated to card positions through the fetched
+        entries. When the card is closed, only closed ranges and single
+        numbers can be trusted; anything else frees the whole playlist.
+        """
+        if self._fetched_url == url and self._playlist_card.total > 0:
+            parsed = parse_indices_spec(spec, self._playlist_card.total)
+            if self._fetched_info is not None and self._fetched_info.entries:
+                by_source = {}
+                for entry in self._fetched_info.entries:
+                    by_source.setdefault(entry.source_index or entry.index, entry.index)
+                parsed = {by_source.get(n, n) for n in parsed}
+            return parsed
+        out: set[int] = set()
+        for token in (spec or "").split(","):
+            token = token.strip()
+            if not token:
+                continue
+            if "-" in token:
+                a_s, b_s = token.split("-", 1)
+                a_s, b_s = a_s.strip(), b_s.strip()
+                if not a_s.isdigit() or not b_s.isdigit():
+                    return None
+                for n in range(int(a_s), int(b_s) + 1):
+                    if n > 0:
+                        out.add(n)
+            elif token.isdigit():
+                out.add(int(token))
+            else:
+                return None
+        return out
+
+    def _forget_removed_playlist_marks(self, jobs: list[Job]) -> None:
+        """Free the playlist items a removed job had covered.
+
+        The queued marks mean "in the queue": once a job leaves the queue, its
+        items must be pickable again, or re-adding the same playlist would
+        claim they are already queued while the queue is empty. Jobs queued
+        from the playlist card carry their exact indices; older jobs fall back
+        to their yt-dlp items spec. Whole-playlist jobs queued without the
+        card created no marks, so they free nothing. (The split-playlist flow
+        removes a job only to re-queue its items right away, so it does not
+        call this.)
+        """
+        for job in jobs:
+            url = job.url
+            if job.playlist_indices is not None:
+                indices: set[int] | None = set(job.playlist_indices)
+            elif job.options.get("playlist"):
+                spec = job.options.get("playlist_items")
+                if not isinstance(spec, str) or not spec.strip():
+                    continue
+                indices = self._spec_indices_or_all(spec, url)
+            else:
+                continue
+            if indices is None:
+                clear_playlist_queued(url)
+                indices = set(self._playlist_card.queued_indices())
+            elif not indices:
+                continue
+            unmark_playlist_queued(url, sorted(indices))
+            if self._fetched_url == url and self._playlist_card.total > 0:
+                self._playlist_card.unmark_queued(sorted(indices))
+
     def _clear_finished(self) -> None:
+        finished = [j for j in self._queue.jobs if j.is_finished]
         removed = self._queue.remove_finished()
+        self._forget_removed_playlist_marks([j for j in finished if j.id in removed])
         self._forget_job_info(removed)
         self._queue_table.remove_jobs(removed)
         self._update_counters()
         self._refresh_details()
 
     def _remove_jobs(self, job_ids: list[int]) -> None:
+        jobs = [j for j in self._queue.jobs if j.id in set(job_ids)]
         removed = self._queue.remove(job_ids)
+        self._forget_removed_playlist_marks([j for j in jobs if j.id in removed])
         self._forget_job_info(removed)
         self._queue_table.remove_jobs(removed)
         self._update_counters()

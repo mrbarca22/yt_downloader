@@ -832,6 +832,34 @@ class PlaylistSelectorCard(QFrame):
             self._syncing = False
         self._emit_current_state()
 
+    def unmark_queued(self, indices: list[int]) -> None:
+        """Make previously queued items pickable again (their job left the queue).
+
+        The freed items come back unchecked, like fresh ones: the user ticks
+        what they want instead of getting the old selection back.
+        """
+        wanted = set(indices) & self._queued
+        if not wanted:
+            return
+        self._syncing = True
+        self._list.blockSignals(True)
+        try:
+            for it in self._rows:
+                idx = self._row_index(it)
+                if idx in wanted:
+                    self._queued.discard(idx)
+                    it.setFlags(
+                        Qt.ItemFlag.ItemIsSelectable
+                        | Qt.ItemFlag.ItemIsUserCheckable
+                        | Qt.ItemFlag.ItemIsEnabled
+                    )
+                    it.setCheckState(Qt.CheckState.Unchecked)
+                    it.setText(it.toolTip())  # the tooltip holds the original label
+        finally:
+            self._list.blockSignals(False)
+            self._syncing = False
+        self._emit_current_state()
+
     def set_items(
         self,
         playlist_title: str,

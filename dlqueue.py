@@ -90,6 +90,10 @@ class Job:
     index: int | None = None
     total: int | None = None
     error: str | None = None
+    # Dense 1-based playlist-card indices this job covers, when it was queued
+    # from the playlist card (None otherwise). Removing the job frees exactly
+    # these items again instead of leaving them greyed out as "already queued".
+    playlist_indices: list[int] | None = None
 
     _cancel: threading.Event = field(default_factory=threading.Event, repr=False)
     _pause: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -121,6 +125,7 @@ class Job:
             "index": self.index,
             "total": self.total,
             "held": self.status is JobStatus.HELD,
+            "playlist_indices": self.playlist_indices,
         }
 
     @classmethod
@@ -137,6 +142,12 @@ class Job:
                 return None
 
         raw_options = data.get("options")
+        raw_indices = data.get("playlist_indices")
+        playlist_indices = (
+            [int(i) for i in raw_indices if isinstance(i, int) and i > 0]
+            if isinstance(raw_indices, list)
+            else None
+        )
         job = cls(
             id=next(_JOB_IDS),
             url=str(data["url"]),
@@ -147,6 +158,7 @@ class Job:
             progress=max(0.0, min(100.0, float(data.get("progress") or 0.0))),
             index=optional_int(data.get("index")),
             total=optional_int(data.get("total")),
+            playlist_indices=playlist_indices or None,
         )
         if data.get("held") is True:
             job._settle(JobStatus.HELD, "Skipped")

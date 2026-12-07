@@ -33,7 +33,7 @@ This design keeps the window responsive while downloads run. If the app is close
 
 The queue is the main control center for active work. Each row shows the job title, status, progress bar, downloaded/total size, speed, ETA, playlist position, and output folder.
 
-Jobs can be paused, resumed, retried, cancelled, removed, renamed, or held for later. Playlist jobs also show the current item so long downloads are easier to follow. Tick **Add paused** to stage downloads without starting them (they wait as Skipped until you Unskip them); while a job has not started yet, its quality and format can still be changed.
+Jobs can be paused, resumed, retried, cancelled, removed, renamed, or held for later. Playlist jobs also show the current item so long downloads are easier to follow. Tick **Add paused** to stage downloads without starting them (they wait as Skipped until you Unskip them); while a job has not started yet, its quality and format can still be changed. Removing a playlist job from the queue (or clearing it once finished) also frees its items, so re-adding the same playlist offers them again instead of claiming they are already queued.
 
 ## Formats and post-processing
 
