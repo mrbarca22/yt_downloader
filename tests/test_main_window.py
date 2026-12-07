@@ -367,12 +367,15 @@ def test_playlist_summary_and_details():
     assert job_details(job) == "Error: boom"
 
 
-def test_overall_bar_and_options_toggle(make_window):
+def test_options_lives_in_a_tab_and_progress_stays_fixed(make_window):
     w = make_window()
     assert w._overall_bar.format() == "No downloads"
-    assert w._opts_toggle.isChecked() and not w._opt_card.isHidden()
-    w._opts_toggle.setChecked(False)
-    assert w._opt_card.isHidden()
+    tabs = w._body_tabs
+    assert [tabs.tabText(i) for i in range(tabs.count())] == ["Queue", "Options"]
+    assert tabs.widget(1) is w._opt_card
+    # The progress bar is in the fixed footer under the scroll area, not on the page.
+    assert not w._page_scroll.widget().isAncestorOf(w._overall_bar)
+    assert not w._overall_bar.isHidden()
 
 
 def test_looks_like_url():
@@ -476,7 +479,10 @@ def test_page_scrolls_instead_of_forcing_the_window_taller(make_window):
     from PySide6.QtWidgets import QScrollArea
 
     w = make_window()
-    assert isinstance(w.centralWidget(), QScrollArea)
+    # The scroll area is no longer the central widget itself: a fixed footer
+    # (progress bar) sits under it, but the page still scrolls inside it.
+    assert isinstance(w._page_scroll, QScrollArea)
+    assert w.centralWidget().layout().itemAt(0).widget() is w._page_scroll
     assert w.minimumHeight() <= 480  # no longer stretched past the screen to fit every row
 
 
@@ -495,7 +501,7 @@ def test_playlist_opens_in_its_own_tab(make_window, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "PLAYLIST_SELECTIONS_FILE", tmp_path / "playlist_selections.json")
     w = make_window()
     tabs = w._body_tabs
-    assert tabs.count() == 1 and tabs.tabText(0) == "Queue"  # no playlist yet
+    assert [tabs.tabText(i) for i in range(tabs.count())] == ["Queue", "Options"]  # no playlist yet
     url = "https://www.youtube.com/playlist?list=PL1"
     w._url_input.setText(url)
     w._on_info_loaded(
@@ -506,14 +512,14 @@ def test_playlist_opens_in_its_own_tab(make_window, tmp_path, monkeypatch):
         ),
     )
     QApplication.processEvents()
-    assert tabs.count() == 2
-    assert tabs.tabText(1) == "Playlist"
+    assert [tabs.tabText(i) for i in range(tabs.count())] == ["Queue", "Playlist", "Options"]
     assert tabs.currentWidget() is w._playlist_card
     assert not w._playlist_card.isHidden() and w._playlist_card.total == 3
     # Fetching a single video again removes the tab.
     w._on_info_loaded(url, _info_with_subs())
     QApplication.processEvents()
-    assert tabs.count() == 1 and tabs.currentIndex() == 0
+    assert [tabs.tabText(i) for i in range(tabs.count())] == ["Queue", "Options"]
+    assert tabs.currentIndex() == 0
     # And closing the playlist removes it too.
     w._on_info_loaded(
         url,
@@ -523,10 +529,10 @@ def test_playlist_opens_in_its_own_tab(make_window, tmp_path, monkeypatch):
         ),
     )
     QApplication.processEvents()
-    assert tabs.count() == 2
+    assert tabs.count() == 3
     w._close_playlist()
     QApplication.processEvents()
-    assert tabs.count() == 1
+    assert [tabs.tabText(i) for i in range(tabs.count())] == ["Queue", "Options"]
     assert w._playlist_card.isHidden() and w._playlist_card.total == 0
 
 
@@ -934,7 +940,12 @@ def test_options_are_split_into_tabs(make_window):
     w = make_window()
     tabs = w._opt_tabs
     assert [tabs.tabText(i) for i in range(tabs.count())] == ["Basic", "Advanced"]
-    assert tabs.widget(0).isAncestorOf(w._quality_cb)
+    # Per-download choices stay visible in the strip under the URL card;
+    # the rest lives on the Options tab.
+    for ctl in (w._quality_cb, w._format_cb, w._audio_fmt_cb, w._audio_chk, w._playlist_chk):
+        assert w._strip_card.isAncestorOf(ctl)
+        assert not tabs.isAncestorOf(ctl)
+    assert tabs.widget(0).isAncestorOf(w._dir_input)
     assert tabs.widget(1).isAncestorOf(w._clip_start_input)
 
 

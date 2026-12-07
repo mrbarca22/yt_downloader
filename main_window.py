@@ -289,7 +289,8 @@ class YTDownloaderWindow(QMainWindow):
         idx = tabs.indexOf(self._playlist_card)
         if show:
             if idx < 0:
-                tabs.addTab(self._playlist_card, "Playlist")
+                # Between Queue and Options, so the order stays Queue | Playlist | Options.
+                tabs.insertTab(1, self._playlist_card, "Playlist")
             tabs.setCurrentWidget(self._playlist_card)
         elif idx >= 0:
             tabs.removeTab(idx)
@@ -335,7 +336,14 @@ class YTDownloaderWindow(QMainWindow):
         self._page_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self._page_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._page_scroll.setWidget(root_w)
-        self.setCentralWidget(self._page_scroll)
+        # Fixed shell: the scroll area takes the spare room and the progress
+        # footer added below stays visible at all times.
+        central = QWidget()
+        central_lay = QVBoxLayout(central)
+        central_lay.setContentsMargins(0, 0, 0, 0)
+        central_lay.setSpacing(0)
+        central_lay.addWidget(self._page_scroll, 1)
+        self.setCentralWidget(central)
         self._wheel_guard = _WheelGuard(self._page_scroll)
 
         main = QVBoxLayout(root_w)
@@ -583,18 +591,27 @@ class YTDownloaderWindow(QMainWindow):
             dir_grid.addWidget(drv_host, 1, 1, 1, 3)
         opt_lay.addLayout(dir_grid)
 
+        # Per-download choices stay visible in a slim strip under the URL card;
+        # everything else lives on the Options tab.
+        strip_card = QFrame()
+        strip_card.setObjectName("Card")
+        strip_lay = FlowLayout(strip_card, hspacing=14, vspacing=8)
+        strip_lay.setContentsMargins(12, 8, 12, 8)
+        self._strip_card = strip_card
+
         # Label + field pairs flow onto the next line together when the row is too narrow.
         mid_row = FlowLayout(hspacing=14, vspacing=8)
 
         self._quality_cb = AutoCloseComboBox()
         self._quality_cb.setMinimumWidth(195)
-        mid_row.addWidget(self._pair(QLabel("Quality:"), self._quality_cb))
+        strip_lay.addWidget(self._pair(QLabel("Quality:"), self._quality_cb))
 
         self._format_cb = AutoCloseComboBox()
-        self._format_cb.setMinimumWidth(300)
+        # Narrow on purpose: the popup widens to fit its longest item on its own.
+        self._format_cb.setMinimumWidth(230)
         self._format_cb.setToolTip("Optional exact format from Fetch Info; Auto uses the Quality choice")
         self._format_cb.addItem("Auto (use Quality)", None)
-        mid_row.addWidget(self._pair(QLabel("Format:"), self._format_cb))
+        strip_lay.addWidget(self._pair(QLabel("Format:"), self._format_cb))
 
         self._audio_fmt_cb = AutoCloseComboBox()
         self._audio_fmt_cb.addItems(["mp3", "m4a", "opus"])
@@ -603,7 +620,7 @@ class YTDownloaderWindow(QMainWindow):
             self._audio_fmt_cb.setCurrentText(saved_fmt)
         self._audio_fmt_cb.setMinimumWidth(120)
         self._audio_fmt_cb.currentTextChanged.connect(lambda _t: self._persist_settings())
-        mid_row.addWidget(self._pair(QLabel("Audio Format:"), self._audio_fmt_cb))
+        strip_lay.addWidget(self._pair(QLabel("Audio Format:"), self._audio_fmt_cb))
 
         self._workers_spin = QSpinBox()
         self._workers_spin.setRange(1, 8)
@@ -622,10 +639,10 @@ class YTDownloaderWindow(QMainWindow):
         self._audio_chk = QCheckBox("Audio Only")
         self._audio_chk.setChecked(bool(self._settings.get("audio_only", False)))
         self._audio_chk.toggled.connect(self._on_audio_toggled)
-        chk_row.addWidget(self._audio_chk)
+        strip_lay.addWidget(self._audio_chk)
 
         self._playlist_chk = QCheckBox("Treat as Playlist")
-        chk_row.addWidget(self._playlist_chk)
+        strip_lay.addWidget(self._playlist_chk)
 
         self._thumb_chk = QCheckBox("Save Thumbnail (.jpg)")
         self._thumb_chk.setChecked(bool(self._settings.get("save_thumbnail", True)))
@@ -638,6 +655,9 @@ class YTDownloaderWindow(QMainWindow):
         chk_row.addWidget(self._embed_chk)
 
         opt_lay.addLayout(chk_row)
+
+        # The strip goes right under the URL card, above the tabs.
+        main.insertWidget(3, strip_card)
 
         # Less-used options live on the second tab.
         # One row that never wraps: the fields shrink with the window instead.
@@ -717,8 +737,6 @@ class YTDownloaderWindow(QMainWindow):
         self._aligned_groups = [
             label_col,
             [
-                self._audio_chk,
-                self._playlist_chk,
                 self._thumb_chk,
                 self._embed_chk,
                 self._sub_en_chk,
@@ -838,29 +856,22 @@ class YTDownloaderWindow(QMainWindow):
         q_lay.addWidget(self._details_lbl)
 
         self._queue_card = queue_card
-        # Queue and playlist live on separate tabs: the playlist no longer
-        # stretches the main page, and each list scrolls inside its own tab.
-        # The Playlist tab only exists while a playlist is loaded.
+        # Queue, playlist and options live on separate tabs: the playlist and
+        # the options no longer stretch the main page, and each list scrolls
+        # inside its own tab. The Playlist tab only exists while a playlist
+        # is loaded; Options is always there, last.
         self._body_tabs = QTabWidget()
         self._body_tabs.addTab(queue_card, "Queue")
+        self._body_tabs.addTab(opt_card, "Options")
+        self._opt_card = opt_card
         main.addWidget(self._body_tabs, 1)
 
-        # ---- 4. Bottom panel: overall progress + collapsible options ----
-        bar_row = QHBoxLayout()
-        bar_row.setSpacing(10)
-        self._opts_toggle = QPushButton("▾ Options")
-        self._opts_toggle.setObjectName("SmallBtn")
-        self._opts_toggle.setCheckable(True)
-        self._opts_toggle.setChecked(True)
-        self._opts_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._opts_toggle.toggled.connect(self._toggle_options)
-        bar_row.addWidget(self._opts_toggle)
-
+        # ---- 4. Fixed footer: overall progress + what to do when finished ----
+        # It lives under the scroll area, so it stays visible on short windows.
         self._overall_bar = QProgressBar()
         self._overall_bar.setObjectName("OverallBar")
         self._overall_bar.setRange(0, 100)
         self._overall_bar.setFormat("No downloads")
-        bar_row.addWidget(self._overall_bar, 1)
 
         after_lbl = QLabel("When finished:")
         after_lbl.setObjectName("Dim")
@@ -874,10 +885,13 @@ class YTDownloaderWindow(QMainWindow):
             "What to do when every download has finished. Not remembered between runs."
         )
         self._after_cb.currentIndexChanged.connect(lambda _i: self._on_after_changed())
-        bar_row.addWidget(self._pair(after_lbl, self._after_cb))
-        main.addLayout(bar_row)
-        self._opt_card = opt_card
-        main.addWidget(opt_card)
+        footer = QWidget()
+        footer_lay = QHBoxLayout(footer)
+        footer_lay.setContentsMargins(16, 8, 16, 10)
+        footer_lay.setSpacing(10)
+        footer_lay.addWidget(self._overall_bar, 1)
+        footer_lay.addWidget(self._pair(after_lbl, self._after_cb))
+        central_lay.addWidget(footer)
 
     # ---- Appearance, Settings Dialog & Persistence ----
     def _step_font_scale(self, delta: int) -> None:
@@ -2006,10 +2020,6 @@ class YTDownloaderWindow(QMainWindow):
             self._power_pending = False
             self._power_busy_seen = False
             self._after_cb.setCurrentIndex(0)  # one-shot: never repeat by accident next time
-
-    def _toggle_options(self, shown: bool) -> None:
-        self._opt_card.setVisible(shown)
-        self._opts_toggle.setText("▾ Options" if shown else "▸ Options")
 
     def _refresh_details(self) -> None:
         """Show the details of the selected download, else of the first one that is running."""
