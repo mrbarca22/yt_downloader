@@ -609,6 +609,106 @@ def test_unfetched_guard_dialog_offers_both_choices(make_window):
     w._queue.shutdown(wait=True, cancel_pending=True)
 
 
+def _load_playlist_for_test(w, url):
+    from PySide6.QtWidgets import QApplication
+
+    w._url_input.setText(url)
+    w._on_info_loaded(
+        url,
+        ytcore.MediaInfo(
+            title="pl", uploader=None, is_playlist=True, count=5, qualities=[],
+            entries=[ytcore.PlaylistItem(i, f"t{i}", f"https://x/{i}", None, i) for i in range(1, 6)],
+        ),
+    )
+    QApplication.processEvents()
+
+
+def test_removing_a_playlist_job_frees_its_items(make_window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    monkeypatch.setattr(settings, "PLAYLIST_SELECTIONS_FILE", tmp_path / "playlist_selections.json")
+    url = "https://www.youtube.com/playlist?list=PLTEST"
+    w = make_window()
+    # An unrelated single-video job first: adding it later would dismiss the
+    # playlist card, so it goes in before the playlist is fetched.
+    monkeypatch.setattr(w, "_confirm_unfetched_download", lambda: "download")
+    w._url_input.setText("https://youtu.be/other")
+    w._add_download()
+    QApplication.processEvents()
+    other = w._queue.jobs[0]
+    assert _wait(lambda: other.status is JobStatus.DONE)
+
+    _load_playlist_for_test(w, url)
+    card = w._playlist_card
+    # Queue only 1-3, leave 4-5 for later.
+    card._rows[3].setCheckState(Qt.CheckState.Unchecked)
+    card._rows[4].setCheckState(Qt.CheckState.Unchecked)
+    QApplication.processEvents()
+    w._add_paused_cb.setChecked(True)  # stage it: HELD, so it can be removed
+    w._add_download()
+    QApplication.processEvents()
+    assert card.queued_indices() == [1, 2, 3]
+    assert settings.load_playlist_state(url, 5) == ([], [1, 2, 3])
+    job = w._queue.jobs[1]
+    assert job.status is JobStatus.HELD
+    assert job.playlist_indices == [1, 2, 3]
+
+    # Removing the unrelated job must not touch the marks.
+    w._remove_jobs([other.id])
+    assert settings.load_playlist_state(url, 5) == ([], [1, 2, 3])
+
+    # Removing the playlist job frees exactly its items: they come back
+    # unticked and the playlist can be queued again from scratch.
+    w._remove_jobs([job.id])
+    assert settings.load_playlist_state(url, 5) == ([], [])
+    assert card.queued_indices() == []
+    assert card.selected_indices() == []
+    card.select_all()
+    QApplication.processEvents()
+    assert card.selected_indices() == [1, 2, 3, 4, 5]
+    w._url_input.setText(url)
+    w._add_download()
+    QApplication.processEvents()
+    assert len(w._queue.jobs) == 1
+    w._queue.shutdown(wait=True, cancel_pending=True)
+
+
+def test_removing_a_job_queued_before_playlist_indices_frees_via_its_spec(
+    make_window, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(settings, "PLAYLIST_SELECTIONS_FILE", tmp_path / "playlist_selections.json")
+    url = "https://www.youtube.com/playlist?list=PLTEST"
+    # Marks as an older version left them: 1-3 queued, nothing ticked.
+    settings.save_playlist_selection(url, [], queued=[1, 2, 3])
+    w = make_window()
+    # A job queued by the old version: no playlist_indices, only the spec.
+    # Staged as HELD so no worker can pick it up before the removal.
+    job = w._queue.add(url, "out", hold=True, playlist=True, playlist_items="1-3")
+    assert job.playlist_indices is None
+    assert job.status is JobStatus.HELD
+    w._remove_jobs([job.id])
+    assert settings.load_playlist_state(url, 5) == ([], [])
+    w._queue.shutdown(wait=True, cancel_pending=True)
+
+
+def test_clearing_finished_playlist_jobs_frees_their_items(make_window, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+
+    monkeypatch.setattr(settings, "PLAYLIST_SELECTIONS_FILE", tmp_path / "playlist_selections.json")
+    url = "https://www.youtube.com/playlist?list=PLTEST"
+    w = make_window()
+    _load_playlist_for_test(w, url)
+    card = w._playlist_card
+    w._add_download()
+    QApplication.processEvents()
+    assert card.queued_indices() == [1, 2, 3, 4, 5]
+    assert _wait(lambda: w._queue.jobs[0].status is JobStatus.DONE)
+    w._clear_finished()
+    assert settings.load_playlist_state(url, 5) == ([], [])
+    assert card.queued_indices() == []
+    w._queue.shutdown(wait=True, cancel_pending=True)
+
+
 def test_playlist_list_is_short_but_grows_with_its_tab(make_window):
     w = make_window()
     lst = w._playlist_card._list
@@ -696,6 +796,21 @@ def test_card_marks_queued_items_and_never_selects_them_again(make_window):
     assert "2 queued" in card._count_lbl.text()
     card.set_items("other", _fake_playlist(3))
     assert card.queued_count == 0  # a new playlist starts clean
+
+
+def test_card_unmarks_queued_items_and_offers_them_again(make_window):
+    w = make_window()
+    card = w._playlist_card
+    card.set_items("pl", _fake_playlist(5))
+    card.mark_queued([1, 2])
+    assert card.queued_indices() == [1, 2]
+    card.unmark_queued([2])
+    assert card.queued_indices() == [1]
+    # The freed item comes back unticked; the others keep their ticks.
+    assert card.selected_indices() == [3, 4, 5]
+    assert "✓ queued" not in card._list.item(1).text()
+    card.select_all()
+    assert card.selected_indices() == [2, 3, 4, 5]  # only item 1 stays greyed out
 
 
 def test_playlist_stays_open_after_queueing_so_more_items_can_follow(make_window):

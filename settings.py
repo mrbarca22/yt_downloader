@@ -411,6 +411,27 @@ def clear_playlist_queued(url: str) -> None:
     _write_playlist_selections(data)
 
 
+def unmark_playlist_queued(url: str, indices) -> None:
+    """Forget that `indices` of `url` were already queued (their job left the queue).
+
+    Only the greyed-out marks for those items go away; the tick selection and
+    the marks of items that are still queued are kept, so the playlist can be
+    picked from scratch for exactly the freed items on the next fetch.
+    """
+    key = _playlist_key(url)
+    if not key:
+        return
+    wanted = {int(i) for i in indices if int(i) > 0}
+    if not wanted:
+        return
+    data = _load_playlist_selections()
+    entry = data.get(key) or data.get((url or "").strip())
+    if entry is None or not entry["queued"]:
+        return
+    entry["queued"] = [i for i in entry["queued"] if i not in wanted]
+    _write_playlist_selections(data)
+
+
 def clear_archive_file(path: str | os.PathLike) -> None:
     """Delete the download-archive file (a missing file is fine). Raises OSError on failure."""
     Path(path).unlink(missing_ok=True)
