@@ -140,8 +140,6 @@ class YTDownloaderWindow(QMainWindow):
     job_info_failed = Signal(int, str)
 
     _fit_pending = False
-    WIDE_MIN_WIDTH = 1400  # from this width on (maximised / full screen) the page uses two columns
-    _wide: bool | None = None
     _last_clip_url = ""
     _power_busy_seen = False  # something ran since "when finished" was chosen
     _power_baseline: frozenset[int] = frozenset()  # jobs already finished when it was chosen
@@ -279,52 +277,27 @@ class YTDownloaderWindow(QMainWindow):
         if need > 6 and tabs.minimumHeight() != need:
             tabs.setMinimumHeight(need)
 
-    def _apply_wide_layout(self) -> None:
-        """Switch between the stacked layout and the two-column one for wide windows."""
-        wide = self.width() >= self.WIDE_MIN_WIDTH
-        if wide == self._wide or not hasattr(self, "_body_grid"):
-            return
-        self._wide = wide
-        body = self._body_grid
-        for w in (self._playlist_card, self._queue_card):
-            body.removeWidget(w)
-        for i in range(3):
-            body.setRowStretch(i, 0)
-            body.setColumnStretch(i, 0)
-        if wide:
-            body.addWidget(self._playlist_card, 0, 0)
-            body.addWidget(self._queue_card, 0, 1)
-        else:
-            body.addWidget(self._playlist_card, 0, 0)
-            body.addWidget(self._queue_card, 1, 0)
-        self._apply_body_stretch()
+    def _set_playlist_tab(self, show: bool) -> None:
+        """Show the Playlist tab (and switch to it) or remove it again.
 
-    def _apply_body_stretch(self) -> None:
-        """Share spare room between playlist and queue.
-
-        A grid row/column keeps its stretch even when everything in it is hidden, which left half the
-        page empty with no playlist loaded; so the playlist's share only counts while it is shown.
+        The playlist lives on its own tab now, like in the original project,
+        so it no longer makes the main page taller: the queue keeps its tab
+        and each list scrolls inside its own tab. The card object itself is
+        never recreated, so its ticks, queued marks and signals all survive.
         """
-        body = self._body_grid
-        has_playlist = not self._playlist_card.isHidden()
-        for i in range(3):
-            body.setRowStretch(i, 0)
-            body.setColumnStretch(i, 0)
-        if self._wide:
-            body.setRowStretch(0, 1)
-            body.setColumnStretch(0, 5 if has_playlist else 0)
-            body.setColumnStretch(1, 6)
-        else:
-            body.setColumnStretch(0, 1)
-            body.setRowStretch(0, 2 if has_playlist else 0)  # the playlist gets the larger share of height
-            body.setRowStretch(1, 1)
+        tabs = self._body_tabs
+        idx = tabs.indexOf(self._playlist_card)
+        if show:
+            if idx < 0:
+                tabs.addTab(self._playlist_card, "Playlist")
+            tabs.setCurrentWidget(self._playlist_card)
+        elif idx >= 0:
+            tabs.removeTab(idx)
+            tabs.setCurrentIndex(0)
 
     def eventFilter(self, obj, event) -> bool:  # type: ignore[override]
         if obj is getattr(self, "_url_input", None) and event.type() == QEvent.Type.FocusIn:
             self._autofill_from_clipboard()
-        if obj is getattr(self, "_playlist_card", None) and event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
-            self._place_items_field(event.type() == QEvent.Type.Show)
-            self._apply_body_stretch()
         return super().eventFilter(obj, event)
 
     def _place_items_field(self, in_playlist_card: bool) -> None:
@@ -338,7 +311,6 @@ class YTDownloaderWindow(QMainWindow):
     def _fit_minimum_height(self) -> None:
         """Re-fit wrapping cards and column widths. The page scrolls, so the window is never forced taller."""
         self._fit_pending = False
-        self._apply_wide_layout()
         self._equalize_option_widths()
         self._fit_card_heights()
         self._fit_option_tabs()
@@ -367,8 +339,10 @@ class YTDownloaderWindow(QMainWindow):
         self._wheel_guard = _WheelGuard(self._page_scroll)
 
         main = QVBoxLayout(root_w)
-        main.setContentsMargins(24, 18, 24, 18)
-        main.setSpacing(14)
+        # Tight on purpose: the page should fit the window, with the queue
+        # table and the playlist list scrolling inside themselves.
+        main.setContentsMargins(16, 12, 16, 12)
+        main.setSpacing(10)
 
         # ---- Header + Font Controls + Settings + Updater ----
         hdr = QHBoxLayout()
@@ -819,7 +793,9 @@ class YTDownloaderWindow(QMainWindow):
         q_lay.addLayout(q_hdr)
 
         self._queue_table = QueueTable()
-        self._queue_table.setMinimumHeight(150)
+        # Short on purpose (~3 rows): the table scrolls inside itself instead
+        # of pushing the page taller.
+        self._queue_table.setMinimumHeight(110)
         self._queue_table.pause_requested.connect(self._pause_job)
         self._queue_table.resume_requested.connect(self._resume_job)
         self._queue_table.cancel_requested.connect(self._cancel_job)
@@ -862,16 +838,12 @@ class YTDownloaderWindow(QMainWindow):
         q_lay.addWidget(self._details_lbl)
 
         self._queue_card = queue_card
-        # Playlist + queue: one above the other normally, side by side when the window is wide.
-        body_host = QWidget()
-        self._body_grid = QGridLayout(body_host)
-        self._body_grid.setContentsMargins(0, 0, 0, 0)
-        self._body_grid.setSpacing(12)
-        self._body_grid.addWidget(self._playlist_card, 0, 0)
-        self._body_grid.addWidget(queue_card, 1, 0)
-        self._playlist_card.installEventFilter(self)
-        main.addWidget(body_host, 1)
-        self._apply_wide_layout()
+        # Queue and playlist live on separate tabs: the playlist no longer
+        # stretches the main page, and each list scrolls inside its own tab.
+        # The Playlist tab only exists while a playlist is loaded.
+        self._body_tabs = QTabWidget()
+        self._body_tabs.addTab(queue_card, "Queue")
+        main.addWidget(self._body_tabs, 1)
 
         # ---- 4. Bottom panel: overall progress + collapsible options ----
         bar_row = QHBoxLayout()
@@ -1469,11 +1441,13 @@ class YTDownloaderWindow(QMainWindow):
             self._playlist_card.set_items(
                 info.title, info.entries, selected_indices=saved, queued_indices=queued
             )
-            self._playlist_card.show()
+            self._set_playlist_tab(True)
+            self._place_items_field(True)
             self._set_items_text("")
         else:
-            self._playlist_card.hide()
+            self._set_playlist_tab(False)
             self._playlist_card.clear_items()
+            self._place_items_field(False)
 
         prev_height = self._quality_cb.currentData()
         self._quality_cb.clear()
@@ -1598,8 +1572,9 @@ class YTDownloaderWindow(QMainWindow):
         card = self._playlist_card
         sel_indices: list[int] = []
         # The card only speaks for the link it was fetched from; a different link in the box is its own thing.
+        # (No visibility check: the card keeps its selection while its tab is not the current one.)
         from_card = (
-            clear_inputs and is_pl and not card.isHidden() and card.total > 0 and self._fetched_url == url
+            clear_inputs and is_pl and card.total > 0 and self._fetched_url == url
         )
         if from_card:
             sel_indices = card.selected_indices()
@@ -1694,8 +1669,9 @@ class YTDownloaderWindow(QMainWindow):
             self._fetched_url = ""
             # Don't leak the previous playlist context into the next URL.
             self._playlist_chk.setChecked(False)
-            self._playlist_card.hide()
+            self._set_playlist_tab(False)
             self._playlist_card.clear_items()
+            self._place_items_field(False)
             self._set_items_text("")
             # The list may still hold the previous video's resolutions: back to the generic one.
             self._reset_qualities()
@@ -1711,8 +1687,10 @@ class YTDownloaderWindow(QMainWindow):
             clear_playlist_queued(self._fetched_url)
         height = self._quality_cb.currentData()
         self._playlist_chk.setChecked(False)
+        self._set_playlist_tab(False)
         self._playlist_card.hide()
         self._playlist_card.clear_items()
+        self._place_items_field(False)
         self._set_items_text("")
         self._thumb_preview.hide()
         self._fetched_info = None
