@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QFontMetrics, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -231,6 +231,26 @@ class AutoCloseComboBox(QComboBox):
     def _close_popup_now(self, *_args: object) -> None:
         self.hidePopup()
         QTimer.singleShot(0, self.hidePopup)
+
+    def showPopup(self) -> None:
+        """Widen the popup to fit the longest item instead of eliding it.
+
+        By default Qt sizes the popup to the combo's own width, so long
+        format entries were cut off in the middle ("2160p · WEBM · ...").
+        Measure the items and give the popup enough room (capped so it
+        cannot grow wider than the window in practice).
+        """
+        try:
+            metrics = QFontMetrics(self.font())
+            widest = max(
+                (metrics.horizontalAdvance(self.itemText(i)) for i in range(self.count())),
+                default=0,
+            )
+            if widest:
+                self.view().setMinimumWidth(min(max(widest + 48, 230), 560))
+        except Exception:  # never break opening the popup over a width fit
+            pass
+        super().showPopup()
 
 
 _STATUS_ICONS = {

@@ -47,6 +47,17 @@ def _no_warning(monkeypatch):
     return shown
 
 
+def _set_workers(dlg, value):
+    """Pick a numeric settings value from its drop-down list (by stored data)."""
+    cb = dlg._workers_cb
+    cb.setCurrentIndex(cb.findData(value))
+
+
+def _set_aria_connections(dlg, value):
+    cb = dlg._aria_cb
+    cb.setCurrentIndex(cb.findData(value))
+
+
 def test_starts_with_no_presets_and_buttons_disabled(make_dialog):
     dlg = make_dialog()
     assert dlg._preset_cb.count() == 0
@@ -57,24 +68,24 @@ def test_starts_with_no_presets_and_buttons_disabled(make_dialog):
 
 def test_create_preset_persists_and_is_reported_as_matching(make_dialog, monkeypatch):
     dlg = make_dialog()
-    dlg._workers_spin.setValue(6)
+    _set_workers(dlg, 6)
     _answer_name(monkeypatch, "  Fast  ")
     dlg._preset_new()
     assert dlg._preset_cb.currentData() == "Fast"
     assert presets.load_presets().get("Fast")["workers"] == 6
     assert "match the preset “Fast”" in dlg._preset_state_lbl.text()
-    dlg._workers_spin.setValue(2)
+    _set_workers(dlg, 2)
     QApplication.processEvents()
     assert "don't match" in dlg._preset_state_lbl.text()
 
 
 def test_load_preset_sets_widgets_but_keeps_theme_and_proxy(make_dialog, monkeypatch):
     dlg = make_dialog()
-    dlg._workers_spin.setValue(7)
+    _set_workers(dlg, 7)
     dlg._audio_fmt_cb.setCurrentText("opus")
     _answer_name(monkeypatch, "Music")
     dlg._preset_new()
-    dlg._workers_spin.setValue(1)
+    _set_workers(dlg, 1)
     dlg._audio_fmt_cb.setCurrentText("mp3")
     dlg._proxy_edit.setText("http://proxy:8080")
     dlg._theme_cb.setCurrentIndex(1)
@@ -91,11 +102,11 @@ def test_duplicate_name_and_content_are_refused_with_a_message(make_dialog, monk
     _answer_name(monkeypatch, "A")
     dlg._preset_new()
     _answer_name(monkeypatch, "A")
-    dlg._workers_spin.setValue(5)
+    _set_workers(dlg, 5)
     dlg._preset_new()
     assert "already exists" in warnings[-1]
     _answer_name(monkeypatch, "B")
-    dlg._workers_spin.setValue(dlg._presets.get("A")["workers"])
+    _set_workers(dlg, dlg._presets.get("A")["workers"])
     dlg._preset_new()
     assert "already contains" in warnings[-1]
     assert dlg._presets.names() == ["A"]
@@ -104,9 +115,9 @@ def test_duplicate_name_and_content_are_refused_with_a_message(make_dialog, monk
 def test_overwrite_requires_confirmation(make_dialog, monkeypatch):
     dlg = make_dialog()
     _answer_name(monkeypatch, "A")
-    dlg._workers_spin.setValue(3)
+    _set_workers(dlg, 3)
     dlg._preset_new()
-    dlg._workers_spin.setValue(5)
+    _set_workers(dlg, 5)
     _answer_yes(monkeypatch, False)
     dlg._preset_overwrite()
     assert dlg._presets.get("A")["workers"] == 3
@@ -264,12 +275,48 @@ def test_aria_connections_enabled_only_with_aria_and_saved_in_values(make_dialog
 
     monkeypatch.setattr(ytcore, "aria2c_path", lambda: "/usr/bin/aria2c")
     dlg = make_dialog()
-    assert not dlg._aria_spin.isEnabled()
+    assert not dlg._aria_cb.isEnabled()
     dlg._aria_chk.setChecked(True)
-    dlg._aria_spin.setValue(10)
-    assert dlg._aria_spin.isEnabled() and dlg._aria_note.isHidden()
+    _set_aria_connections(dlg, 10)
+    assert dlg._aria_cb.isEnabled() and dlg._aria_note.isHidden()
     vals = dlg.values()
     assert vals["use_aria2c"] is True and vals["aria2c_connections"] == 10
+
+
+# ----- numeric settings are fixed lists, not spin boxes -----
+def test_numeric_settings_are_lists_and_round_trip(make_dialog, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QComboBox, QSpinBox
+
+    from dialogs import SettingsDialog
+
+    dlg = make_dialog()
+    for attr in (
+        "_scale_cb",
+        "_workers_cb",
+        "_fetch_workers_cb",
+        "_retries_cb",
+        "_frag_retries_cb",
+        "_ratelimit_cb",
+        "_aria_cb",
+    ):
+        widget = getattr(dlg, attr)
+        assert isinstance(widget, QComboBox), attr
+        assert not isinstance(widget, QSpinBox), attr
+    assert dlg._wheel_guard is not None
+    _set_workers(dlg, 6)
+    dlg._ratelimit_cb.setCurrentIndex(dlg._ratelimit_cb.findData(1024))
+    vals = dlg.values()
+    assert vals["workers"] == 6
+    assert vals["ratelimit_kbps"] == 1024
+
+    # A saved value outside the fixed lists is kept as a custom entry.
+    custom = settings.default_settings()
+    custom["ratelimit_kbps"] = 300
+    custom["retries"] = 7
+    dlg2 = SettingsDialog(None, custom, lambda *_: None)
+    assert dlg2.values()["ratelimit_kbps"] == 300
+    assert dlg2.values()["retries"] == 7
+    dlg2.deleteLater()
 
 
 def test_aria_note_appears_when_aria2c_is_missing(make_dialog, monkeypatch):

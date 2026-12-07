@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QProcess, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -153,6 +153,11 @@ class YTDownloaderWindow(QMainWindow):
         self._theme: str = str(self._settings.get("theme", "dark"))
 
         self.setWindowTitle("YT Downloader")
+        icon_path = Path(__file__).resolve().parent / "assets" / "icon.png"
+        if getattr(sys, "frozen", False):
+            icon_path = Path(getattr(sys, "_MEIPASS", icon_path.parent.parent)) / "assets" / "icon.png"
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
         self.setMinimumSize(760, 480)  # smaller than that and the page scrolls instead
         avail = QApplication.primaryScreen().availableGeometry() if QApplication.primaryScreen() else None
         self.resize(
@@ -611,7 +616,7 @@ class YTDownloaderWindow(QMainWindow):
         mid_row.addWidget(self._pair(QLabel("Quality:"), self._quality_cb))
 
         self._format_cb = AutoCloseComboBox()
-        self._format_cb.setMinimumWidth(230)
+        self._format_cb.setMinimumWidth(300)
         self._format_cb.setToolTip("Optional exact format from Fetch Info; Auto uses the Quality choice")
         self._format_cb.addItem("Auto (use Quality)", None)
         mid_row.addWidget(self._pair(QLabel("Format:"), self._format_cb))
@@ -621,7 +626,7 @@ class YTDownloaderWindow(QMainWindow):
         saved_fmt = str(self._settings.get("audio_format", "mp3")).lower()
         if saved_fmt in ("mp3", "m4a", "opus"):
             self._audio_fmt_cb.setCurrentText(saved_fmt)
-        self._audio_fmt_cb.setMaximumWidth(95)
+        self._audio_fmt_cb.setMinimumWidth(120)
         self._audio_fmt_cb.currentTextChanged.connect(lambda _t: self._persist_settings())
         mid_row.addWidget(self._pair(QLabel("Audio Format:"), self._audio_fmt_cb))
 
@@ -1355,6 +1360,11 @@ class YTDownloaderWindow(QMainWindow):
         dlg.setFileMode(QFileDialog.FileMode.Directory)
         dlg.setOption(QFileDialog.Option.ShowDirsOnly, True)
         dlg.setOption(QFileDialog.Option.DontUseNativeDialog, True)
+        # The app stylesheet gives every QLineEdit 8px vertical padding, which
+        # is taller than a file-list row: the "New Folder" rename editor was
+        # clipped so the typed name showed only half. Shrink the editor here
+        # so it fits inside the row (widget stylesheet wins over the app one).
+        dlg.setStyleSheet("QLineEdit { padding: 2px 6px; }")
 
         urls = [QUrl.fromLocalFile(str(Path.home()))]
         for _, drv_path in detect_wsl_drives():

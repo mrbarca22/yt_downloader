@@ -147,9 +147,13 @@ class FormatOption:
         if self.vcodec and self.vcodec != "none":
             parts.append(self.vcodec.split(".")[0])
         if self.has_audio:
-            parts.append("with audio")
+            parts.append("audio")
         if self.note:
-            parts.append(self.note)
+            # Long notes (e.g. "Premium", HDR descriptions) made dropdown
+            # items overflow and get elided; keep only short, new info.
+            joined = " · ".join(parts).lower()
+            if len(self.note) <= 12 and self.note.lower() not in joined:
+                parts.append(self.note)
         return " · ".join(parts) or f"Format {self.format_id}"
 
 

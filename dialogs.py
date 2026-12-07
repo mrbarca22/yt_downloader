@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -669,6 +669,45 @@ class JobOptionsDialog(QDialog):
         return out
 
 
+class _DialogWheelGuard(QObject):
+    """Stops an unfocused combo box in the settings pages from eating the mouse wheel.
+
+    A wheel turn over one of these must scroll the page instead of silently
+    changing the value under the cursor. The enclosing QScrollArea is found
+    by walking up the parents, so one guard covers every settings tab.
+    """
+
+    def eventFilter(self, obj, event) -> bool:  # type: ignore[override]
+        if event.type() == QEvent.Type.Wheel and not obj.hasFocus():
+            parent = obj.parent()
+            while parent is not None and not isinstance(parent, QScrollArea):
+                parent = parent.parent()
+            if parent is not None:
+                bar = parent.verticalScrollBar()
+                bar.setValue(bar.value() - event.angleDelta().y() // 2)
+            return True
+        return False
+
+
+def _int_combo(values: list[int], current: int, label_for=None) -> AutoCloseComboBox:
+    """A drop-down list of fixed integer choices (no spin box, no wheel accidents).
+
+    `label_for` maps a value to its display text; values without a custom
+    label just show the number. A current value outside the list is kept as
+    a "Custom (...)" entry so saved settings are never lost.
+    """
+    cb = AutoCloseComboBox()
+    for v in values:
+        text = label_for(v) if label_for else str(v)
+        cb.addItem(text, v)
+    idx = cb.findData(current)
+    if idx < 0:
+        cb.addItem(f"Custom ({current})", current)
+        idx = cb.count() - 1
+    cb.setCurrentIndex(idx)
+    return cb
+
+
 class SettingsDialog(QDialog):
     """Dedicated Settings dialog for appearance, defaults, and yt-dlp / ffmpeg tools."""
 
@@ -745,12 +784,14 @@ class SettingsDialog(QDialog):
         self._theme_cb.currentIndexChanged.connect(self._emit_preview)
         form.addRow("Theme:", self._theme_cb)
 
-        # Font scale (-2 .. +6)
-        self._scale_spin = QSpinBox()
-        self._scale_spin.setRange(-2, 6)
-        self._scale_spin.setValue(int(current_settings.get("font_scale", 0)))
-        self._scale_spin.valueChanged.connect(self._emit_preview)
-        form.addRow("Font Scale (-2..+6):", self._scale_spin)
+        # Font scale (-2 .. +6) as a fixed list so scrolling can't change it
+        self._scale_cb = _int_combo(
+            list(range(-2, 7)),
+            int(current_settings.get("font_scale", 0)),
+            lambda v: {0: "0 (default)", -2: "-2 (smallest)", 6: "+6 (largest)"}.get(v, f"+{v}" if v > 0 else str(v)),
+        )
+        self._scale_cb.currentIndexChanged.connect(self._emit_preview)
+        form.addRow("Font Scale:", self._scale_cb)
 
         # Default folder
         dir_box = QHBoxLayout()
@@ -763,16 +804,16 @@ class SettingsDialog(QDialog):
         form.addRow("Default Folder:", dir_box)
 
         # Parallel workers
-        self._workers_spin = QSpinBox()
-        self._workers_spin.setRange(1, 8)
-        self._workers_spin.setValue(max(1, min(8, int(current_settings.get("workers", 3)))))
-        form.addRow("Parallel Workers:", self._workers_spin)
+        self._workers_cb = _int_combo(
+            list(range(1, 9)), max(1, min(8, int(current_settings.get("workers", 3))))
+        )
+        form.addRow("Parallel Workers:", self._workers_cb)
 
-        self._fetch_workers_spin = QSpinBox()
-        self._fetch_workers_spin.setRange(1, 6)
-        self._fetch_workers_spin.setValue(max(1, min(6, int(current_settings.get("fetch_workers", 2)))))
-        self._fetch_workers_spin.setToolTip("How many Fetch Info lookups may run at the same time")
-        form.addRow("Info Lookups:", self._fetch_workers_spin)
+        self._fetch_workers_cb = _int_combo(
+            list(range(1, 7)), max(1, min(6, int(current_settings.get("fetch_workers", 2))))
+        )
+        self._fetch_workers_cb.setToolTip("How many Fetch Info lookups may run at the same time")
+        form.addRow("Info Lookups:", self._fetch_workers_cb)
 
         # Default audio format
         self._audio_fmt_cb = AutoCloseComboBox()
@@ -820,15 +861,19 @@ class SettingsDialog(QDialog):
         self._continuedl_chk.setChecked(bool(current_settings.get("continuedl", True)))
         form.addRow("Network:", self._continuedl_chk)
 
-        self._retries_spin = QSpinBox()
-        self._retries_spin.setRange(0, 25)
-        self._retries_spin.setValue(max(0, min(25, int(current_settings.get("retries", 10)))))
-        form.addRow("Download Retries (Rec: 10):", self._retries_spin)
+        self._retries_cb = _int_combo(
+            [0, 1, 2, 5, 10, 15, 20, 25],
+            max(0, min(25, int(current_settings.get("retries", 10)))),
+            lambda v: "10 (recommended)" if v == 10 else str(v),
+        )
+        form.addRow("Download Retries (Rec: 10):", self._retries_cb)
 
-        self._frag_retries_spin = QSpinBox()
-        self._frag_retries_spin.setRange(0, 25)
-        self._frag_retries_spin.setValue(max(0, min(25, int(current_settings.get("fragment_retries", 10)))))
-        form.addRow("Fragment Retries (Rec: 10):", self._frag_retries_spin)
+        self._frag_retries_cb = _int_combo(
+            [0, 1, 2, 5, 10, 15, 20, 25],
+            max(0, min(25, int(current_settings.get("fragment_retries", 10)))),
+            lambda v: "10 (recommended)" if v == 10 else str(v),
+        )
+        form.addRow("Fragment Retries (Rec: 10):", self._frag_retries_cb)
 
         # Proxy (HTTP / SOCKS5)
         self._proxy_edit = QLineEdit(str(current_settings.get("proxy", "")))
@@ -840,25 +885,25 @@ class SettingsDialog(QDialog):
         form.addRow("", h_px)
         form.addRow("", h_net)
 
-        # Speed Limit (KB/s)
-        self._ratelimit_spin = QSpinBox()
-        self._ratelimit_spin.setRange(0, 100000)
-        self._ratelimit_spin.setSingleStep(256)
-        self._ratelimit_spin.setSpecialValueText("Unlimited")
-        self._ratelimit_spin.setSuffix(" KB/s")
-        self._ratelimit_spin.setValue(max(0, int(current_settings.get("ratelimit_kbps", 0))))
-        form.addRow("Speed Limit:", self._ratelimit_spin)
+        # Speed Limit (KB/s) as a fixed list of common limits
+        self._ratelimit_cb = _int_combo(
+            [0, 256, 512, 1024, 2048, 5120, 10240, 20480, 51200, 102400],
+            max(0, int(current_settings.get("ratelimit_kbps", 0))),
+            lambda v: "Unlimited" if v == 0 else f"{v} KB/s",
+        )
+        form.addRow("Speed Limit:", self._ratelimit_cb)
 
         # Optional aria2c downloader (multi-connection)
         self._aria_chk = QCheckBox("Use aria2c for downloads")
         self._aria_chk.setChecked(bool(current_settings.get("use_aria2c", False)))
-        self._aria_spin = QSpinBox()
-        self._aria_spin.setRange(1, 16)
-        self._aria_spin.setValue(max(1, min(16, int(current_settings.get("aria2c_connections", 6)))))
-        self._aria_spin.setSuffix(" connections")
+        self._aria_cb = _int_combo(
+            [1, 2, 4, 6, 8, 10, 12, 16],
+            max(1, min(16, int(current_settings.get("aria2c_connections", 6)))),
+            lambda v: f"{v} connections",
+        )
         aria_row = QHBoxLayout()
         aria_row.addWidget(self._aria_chk)
-        aria_row.addWidget(self._aria_spin)
+        aria_row.addWidget(self._aria_cb)
         aria_row.addStretch(1)
         form.addRow("aria2c:", aria_row)
         self._aria_note = QLabel("")
@@ -1140,6 +1185,12 @@ class SettingsDialog(QDialog):
         btn_row.addWidget(save_btn)
         root.addLayout(btn_row)
 
+        # Wheel over an unfocused drop-down must scroll the page, never
+        # change the value under the cursor.
+        self._wheel_guard = _DialogWheelGuard(self)
+        for w in self.findChildren(AutoCloseComboBox):
+            w.installEventFilter(self._wheel_guard)
+
         self._connect_preset_tracking(tabs)
         self._apply_static_texts()
 
@@ -1316,7 +1367,6 @@ class SettingsDialog(QDialog):
     def _apply_static_texts(self) -> None:
         """Set the texts and tooltips that are assigned from code (also re-run after a reset)."""
         self.setWindowTitle("Settings — YT Downloader")
-        self._ratelimit_spin.setSpecialValueText("Unlimited")
         self._install_ff_btn.setText(self._install_btn_en)
         self._view_log_btn.setToolTip("Inspect app.log (yt-dlp, ffmpeg, and download queue messages)")
         self._reset_btn.setToolTip("Restore all settings to factory defaults")
@@ -1331,7 +1381,7 @@ class SettingsDialog(QDialog):
 
     def _sync_aria(self) -> None:
         """Enable the connection count only when aria2c is on, and say when aria2c can't be found."""
-        self._aria_spin.setEnabled(self._aria_chk.isChecked())
+        self._aria_cb.setEnabled(self._aria_chk.isChecked())
         missing = ytcore.aria2c_path() is None
         self._aria_note.setVisible(missing and self._aria_chk.isChecked())
         self._aria_note.setText(
@@ -1341,7 +1391,7 @@ class SettingsDialog(QDialog):
         )
 
     def _emit_preview(self) -> None:
-        self._on_live_preview(str(self._theme_cb.currentData()), int(self._scale_spin.value()))
+        self._on_live_preview(str(self._theme_cb.currentData()), int(self._scale_cb.currentData()))
 
     def _apply_hints(self) -> None:
         for lbl in self._hint_labels:
@@ -1488,21 +1538,26 @@ class SettingsDialog(QDialog):
         def check(cb):
             return (lambda: bool(cb.isChecked())), (lambda v: cb.setChecked(bool(v)))
 
-        def spin(sp):
-            return (lambda: int(sp.value())), (lambda v: sp.setValue(int(v)))
+        def data_int(cb, fallback):
+            def setter(v):
+                idx = cb.findData(int(v))
+                if idx >= 0:
+                    cb.setCurrentIndex(idx)
+
+            return (lambda: int(cb.currentData() if cb.currentData() is not None else fallback)), setter
 
         def line(ed, strip=True):
             return (lambda: ed.text().strip() if strip else ed.text()), (lambda v: ed.setText(str(v)))
 
         return {
             "theme": data_combo(self._theme_cb, "dark"),
-            "font_scale": spin(self._scale_spin),
+            "font_scale": data_int(self._scale_cb, 0),
             "output_dir": (
                 lambda: self._dir_edit.text().strip() or DEFAULT_OUTPUT_DIR,
                 lambda v: self._dir_edit.setText(str(v)),
             ),
-            "workers": spin(self._workers_spin),
-            "fetch_workers": spin(self._fetch_workers_spin),
+            "workers": data_int(self._workers_cb, 3),
+            "fetch_workers": data_int(self._fetch_workers_cb, 2),
             "audio_format": (
                 lambda: self._audio_fmt_cb.currentText().lower(),
                 lambda v: self._audio_fmt_cb.setCurrentText(str(v)),
@@ -1514,8 +1569,8 @@ class SettingsDialog(QDialog):
             "subtitles_fa": check(self._sub_fa_chk),
             "auto_subtitles": check(self._auto_subs_chk),
             "continuedl": check(self._continuedl_chk),
-            "retries": spin(self._retries_spin),
-            "fragment_retries": spin(self._frag_retries_spin),
+            "retries": data_int(self._retries_cb, 10),
+            "fragment_retries": data_int(self._frag_retries_cb, 10),
             "proxy": line(self._proxy_edit),
             "naming_preset": data_combo(self._naming_cb, "default"),
             "filename_prefix": line(self._prefix_edit, strip=False),
@@ -1525,9 +1580,9 @@ class SettingsDialog(QDialog):
             "cookies_file": line(self._cookies_file_edit),
             "ffmpeg_path": line(self._ffmpeg_path_edit),
             "use_archive": check(self._archive_chk),
-            "ratelimit_kbps": spin(self._ratelimit_spin),
+            "ratelimit_kbps": data_int(self._ratelimit_cb, 0),
             "use_aria2c": check(self._aria_chk),
-            "aria2c_connections": spin(self._aria_spin),
+            "aria2c_connections": data_int(self._aria_cb, 6),
             "sponsorblock_remove": check(self._sponsorblock_chk),
             "sponsorblock_action": data_combo(self._sb_action_cb, "remove"),
             "sponsorblock_categories": (self._get_sb_categories, self._set_sb_categories),

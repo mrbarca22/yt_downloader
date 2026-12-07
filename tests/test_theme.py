@@ -53,6 +53,52 @@ def test_primary_button_text_is_readable_in_every_theme():
         assert contrast_ratio(foreground, background) >= 4.5, key
 
 
+def test_every_theme_passes_text_contrast():
+    """Regression guard for the original-theme contrast audit.
+
+    Every theme must keep body, dimmed, section and empty-state text at
+    WCAG 4.5:1 against the window background, and the primary-button label
+    readable on the accent in its normal, hover and pressed states (the
+    hover/pressed states used to go unreadable when on_accent was dark).
+    """
+    from theme import THEME_KEYS, contrast_ratio
+
+    def grab(css, pattern):
+        return re.search(pattern, css).group(1)
+
+    for key in THEME_KEYS:
+        css = build_stylesheet(0, key)
+        bg = grab(css, r"QMainWindow, QWidget#Root, QDialog \{\s*background-color: (#[0-9a-fA-F]{6})")
+        fg = grab(css, r"QMainWindow, QWidget#Root, QDialog \{[^}]*?(?<!-)color: (#[0-9a-fA-F]{6})")
+        dim = grab(css, r"QLabel#Subtitle \{[^}]*?color: (#[0-9a-fA-F]{6})")
+        sec = grab(css, r"QLabel#SectionTitle \{[^}]*?color: (#[0-9a-fA-F]{6})")
+        empty = grab(css, r"QLabel#EmptyState \{[^}]*?color: (#[0-9a-fA-F]{6})")
+        assert contrast_ratio(fg, bg) >= 4.5, (key, "fg/bg")
+        assert contrast_ratio(dim, bg) >= 4.5, (key, "dim/bg")
+        assert contrast_ratio(sec, bg) >= 4.5, (key, "sec_fg/bg")
+        # Empty-state/disabled text is guarded for all 17 themes (the two
+        # new light themes had the same weakness and were fixed with it).
+        assert contrast_ratio(empty, bg) >= 4.5, (key, "empty/bg")
+        prim = re.search(r"QPushButton#Primary \{([^}]*)\}", css).group(1)
+        prim_bg = re.search(r"background-color: (#[0-9a-fA-F]{6})", prim).group(1)
+        prim_fg = re.search(r"(?<!-)color: (#[0-9a-fA-F]{6})", prim).group(1)
+        assert contrast_ratio(prim_fg, prim_bg) >= 4.5, (key, "on_accent/accent")
+        for state in ("hover", "pressed"):
+            state_bg = grab(css, rf"QPushButton#Primary:{state} \{{[^}}]*?background-color: (#[0-9a-fA-F]{{6}})")
+            assert contrast_ratio(prim_fg, state_bg) >= 4.5, (key, f"on_accent/accent_{state}")
+
+
+def test_status_badges_and_table_colors_are_readable():
+    from theme import TABLE_COLORS, THEME_KEYS, contrast_ratio
+
+    for table in (STATUS_STYLES, STATUS_STYLES_LIGHT):
+        for status, (_label, fg, bg) in table.items():
+            assert contrast_ratio(fg, bg) >= 4.5, (status, fg, bg)
+    for key in THEME_KEYS:
+        colors = TABLE_COLORS[key]
+        assert contrast_ratio(colors["text"], colors["track"]) >= 4.5, key
+
+
 def test_all_selectable_themes_build_distinct_valid_stylesheets():
     from theme import TABLE_COLORS, THEME_KEYS, normalize_theme
 
