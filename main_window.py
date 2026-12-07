@@ -10,7 +10,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QProcess, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, QProcess, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -122,6 +122,19 @@ class _WheelGuard(QObject):
             bar.setValue(bar.value() - event.angleDelta().y() // 2)
             return True
         return False
+
+
+class _FlexibleTabs(QTabWidget):
+    """Tabs whose preferred height is their minimum height.
+
+    The tab area takes the leftover room (it has stretch in the page layout),
+    so demanding its full preferred height only makes the page scroll on short
+    screens. With this, the page scrolls only when the window cannot even fit
+    the minimums; the lists inside the tabs still scroll themselves.
+    """
+
+    def sizeHint(self) -> QSize:  # type: ignore[override]
+        return self.minimumSizeHint()
 
 
 class YTDownloaderWindow(QMainWindow):
@@ -349,8 +362,8 @@ class YTDownloaderWindow(QMainWindow):
         main = QVBoxLayout(root_w)
         # Tight on purpose: the page should fit the window, with the queue
         # table and the playlist list scrolling inside themselves.
-        main.setContentsMargins(16, 12, 16, 12)
-        main.setSpacing(10)
+        main.setContentsMargins(16, 6, 16, 6)
+        main.setSpacing(6)
 
         # ---- Header + Font Controls + Settings + Updater ----
         hdr = QHBoxLayout()
@@ -609,7 +622,6 @@ class YTDownloaderWindow(QMainWindow):
         self._format_cb = AutoCloseComboBox()
         # Narrow on purpose: the popup widens to fit its longest item on its own.
         self._format_cb.setMinimumWidth(230)
-        self._format_cb.setToolTip("Optional exact format from Fetch Info; Auto uses the Quality choice")
         self._format_cb.addItem("Auto (use Quality)", None)
         strip_lay.addWidget(self._pair(QLabel("Format:"), self._format_cb))
 
@@ -643,6 +655,14 @@ class YTDownloaderWindow(QMainWindow):
 
         self._playlist_chk = QCheckBox("Treat as Playlist")
         strip_lay.addWidget(self._playlist_chk)
+
+        self._add_paused_cb = QCheckBox("Add paused")
+        self._add_paused_cb.setChecked(bool(self._settings.get("add_paused", False)))
+        self._add_paused_cb.setToolTip(
+            "Add new downloads paused (Skipped) — start them later with Unskip"
+        )
+        self._add_paused_cb.toggled.connect(lambda _on: self._persist_settings())
+        strip_lay.addWidget(self._add_paused_cb)
 
         self._thumb_chk = QCheckBox("Save Thumbnail (.jpg)")
         self._thumb_chk.setChecked(bool(self._settings.get("save_thumbnail", True)))
@@ -813,7 +833,7 @@ class YTDownloaderWindow(QMainWindow):
         self._queue_table = QueueTable()
         # Short on purpose (~3 rows): the table scrolls inside itself instead
         # of pushing the page taller.
-        self._queue_table.setMinimumHeight(110)
+        self._queue_table.setMinimumHeight(100)
         self._queue_table.pause_requested.connect(self._pause_job)
         self._queue_table.resume_requested.connect(self._resume_job)
         self._queue_table.cancel_requested.connect(self._cancel_job)
@@ -860,7 +880,7 @@ class YTDownloaderWindow(QMainWindow):
         # the options no longer stretch the main page, and each list scrolls
         # inside its own tab. The Playlist tab only exists while a playlist
         # is loaded; Options is always there, last.
-        self._body_tabs = QTabWidget()
+        self._body_tabs = _FlexibleTabs()
         self._body_tabs.addTab(queue_card, "Queue")
         self._body_tabs.addTab(opt_card, "Options")
         self._opt_card = opt_card
@@ -948,6 +968,7 @@ class YTDownloaderWindow(QMainWindow):
             (self._settings_btn, "settings_btn"),
             (self._update_btn, "update_btn"),
             (self._quality_cb, "quality_cb"),
+            (self._format_cb, "format_cb"),
             (self._audio_fmt_cb, "audio_fmt_cb"),
             (self._items_input, "items_input"),
             (self._workers_spin, "workers_spin"),
@@ -1046,6 +1067,7 @@ class YTDownloaderWindow(QMainWindow):
                 "workers": int(self._workers_spin.value()),
                 "font_scale": int(self._font_scale),
                 "audio_only": bool(self._audio_chk.isChecked()),
+                "add_paused": bool(self._add_paused_cb.isChecked()),
                 "audio_format": self._audio_fmt_cb.currentText(),
                 "save_thumbnail": bool(self._thumb_chk.isChecked()),
                 "embed_thumbnail": bool(self._embed_chk.isChecked()),
@@ -1542,11 +1564,58 @@ class YTDownloaderWindow(QMainWindow):
         if self._playlist_card.isVisible():
             self._playlist_card.apply_spec(txt)
 
+    def _confirm_unfetched_download(self) -> str | None:
+        """Ask what to do when Download is pressed before Fetch Info.
+
+        Returns "download" (best available quality), "fetch" (load the info
+        first so quality and format can be picked), or None (cancel).
+        """
+        box = QMessageBox(self)
+        box.setWindowTitle("Download without Fetch Info?")
+        box.setText(
+            "No quality or format was picked for this link yet — "
+            "it will download with the best available quality."
+        )
+        box.setInformativeText(
+            "Fetch Info first to choose the quality and exact format, "
+            "or download now with the best quality."
+        )
+        download_btn = box.addButton(
+            "Download with Best", QMessageBox.ButtonRole.AcceptRole
+        )
+        fetch_btn = box.addButton(
+            "Fetch Info First", QMessageBox.ButtonRole.ActionRole
+        )
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(fetch_btn)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is fetch_btn:
+            return "fetch"
+        if clicked is download_btn:
+            return "download"
+        return None
+
     def _add_download(self) -> None:
         url = self._url_input.text().strip()
         if not url:
             QMessageBox.warning(self, "Missing URL", "Please paste a Media URL first.")
             return
+        # The Download button is the big obvious one, so pressing it before
+        # Fetch Info used to silently lock in the best quality. Ask instead —
+        # unless the download would be audio-only (no quality to pick) or
+        # staged paused (quality can still be changed before it starts).
+        if (
+            not self._audio_chk.isChecked()
+            and not self._add_paused_cb.isChecked()
+            and (self._fetched_info is None or self._fetched_url != url)
+        ):
+            choice = self._confirm_unfetched_download()
+            if choice == "fetch":
+                self._fetch_info()
+                return
+            if choice != "download":
+                return
         self._enqueue_url(url, clear_inputs=True)
 
     def _validate_trim(self) -> bool:
@@ -1626,6 +1695,7 @@ class YTDownloaderWindow(QMainWindow):
             url,
             out_dir,
             label=label,
+            hold=self._add_paused_cb.isChecked(),
             audio_only=audio_only,
             audio_format=audio_fmt,
             max_height=max_height,
