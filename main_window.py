@@ -46,8 +46,9 @@ from settings import (
     DEFAULT_OUTPUT_DIR,
     SETTINGS_FILE,
     clear_archive_file,
+    clear_playlist_queued,
     load_jobs,
-    load_playlist_selection,
+    load_playlist_state,
     load_settings,
     save_jobs,
     save_playlist_selection,
@@ -1463,8 +1464,11 @@ class YTDownloaderWindow(QMainWindow):
             threading.Thread(target=_load_thumb, daemon=True).start()
 
         if info.is_playlist and info.entries:
-            saved = load_playlist_selection(url, info.count)
-            self._playlist_card.set_items(info.title, info.entries, selected_indices=saved)
+            state = load_playlist_state(url, info.count)
+            saved, queued = state if state is not None else (None, [])
+            self._playlist_card.set_items(
+                info.title, info.entries, selected_indices=saved, queued_indices=queued
+            )
             self._playlist_card.show()
             self._set_items_text("")
         else:
@@ -1531,7 +1535,11 @@ class YTDownloaderWindow(QMainWindow):
 
     def _on_playlist_selection_changed(self, spec: str, sel_n: int, tot_n: int) -> None:
         if self._fetched_url and tot_n > 0:
-            save_playlist_selection(self._fetched_url, self._playlist_card.selected_indices())
+            save_playlist_selection(
+                self._fetched_url,
+                self._playlist_card.selected_indices(),
+                self._playlist_card.queued_indices(),
+            )
         if tot_n <= 0:
             self._set_items_text("")
             return
@@ -1697,6 +1705,10 @@ class YTDownloaderWindow(QMainWindow):
 
     def _close_playlist(self) -> None:
         """Dismiss the playlist card and forget the fetched playlist (the link stays in the box)."""
+        # Closing means starting over with this playlist next time: the
+        # greyed-out queued marks go away, the tick selection stays.
+        if self._fetched_url:
+            clear_playlist_queued(self._fetched_url)
         height = self._quality_cb.currentData()
         self._playlist_chk.setChecked(False)
         self._playlist_card.hide()

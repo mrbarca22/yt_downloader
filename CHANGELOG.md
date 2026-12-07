@@ -28,4 +28,6 @@
 - Widened the Audio Format combo so mp3/m4a/opus display fully instead of being clipped.
 - Fixed the save-folder picker: the "New Folder" rename editor no longer clips the typed name halfway (the app-wide text-field padding was taller than a file-list row).
 - Settings numeric fields (font scale, parallel workers, info lookups, retries, speed limit, aria2c connections) are now fixed drop-down lists instead of spin boxes, and scrolling over them no longer changes their values by accident.
+- Fixed playlist selections being lost when the same playlist is re-pasted in another YouTube link form (e.g. a watch?v=...&list=... link after a playlist?list=... link): saved ticks are now keyed by the playlist ID instead of the raw link text.
+- Splitting a playlist now survives a restart: items already sent to the queue are remembered and come back greyed out on the next fetch instead of ticked again (closing the playlist card clears the queued marks so the playlist can be picked from scratch).
 - Reviewed all 13 original themes for contrast and readability: fixed dimmed/empty text, primary-button text on hover/pressed, and near-duplicate themes; also fixed the same empty-text contrast in Ivory Pro and Sapphire Light.
