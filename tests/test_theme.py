@@ -36,6 +36,10 @@ def test_stylesheet_covers_menu_tooltip_and_horizontal_scrollbar():
             "QTimeEdit::up-button",
             "QTimeEdit::down-button",
             "QFrame#Separator",
+            "QRadioButton::indicator {",
+            "QRadioButton::indicator:hover",
+            "QRadioButton::indicator:checked {",
+            "QRadioButton::indicator:disabled",
         ):
             assert sel in css
         assert css.count("{") == css.count("}")
@@ -49,6 +53,22 @@ def test_checkbox_tick_and_arrows_reference_existing_icon_files():
     assert paths, "icons could not be written; checkbox would have no tick"
     assert all(Path(p).is_file() for p in paths)
     assert "QCheckBox::indicator:checked" in css
+    # The checked radio needs its inner-dot image too, or the selected
+    # option reads as an empty circle on dark themes.
+    assert re.search(r"QRadioButton::indicator:checked \{ image: url\(", css)
+
+
+def test_radio_indicator_is_round_and_checked_state_is_filled():
+    from theme import THEME_KEYS
+
+    for key in THEME_KEYS:
+        css = build_stylesheet(0, key)
+        base = re.search(r"QRadioButton::indicator \{([^}]*)\}", css).group(1)
+        assert "border-radius: 9px" in base, key  # round, unlike the 5px checkbox
+        checked = re.search(r"QRadioButton::indicator:checked \{([^}]*)\}", css).group(1)
+        base_bg = re.search(r"background-color: (#[0-9a-fA-F]{6})", base).group(1)
+        checked_bg = re.search(r"background-color: (#[0-9a-fA-F]{6})", checked).group(1)
+        assert checked_bg != base_bg, key  # selected option must visibly fill
 
 
 def test_primary_button_text_is_readable_in_every_theme():

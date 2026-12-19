@@ -51,7 +51,7 @@ def _blend_over(rgba: str, base: str) -> str:
 
 
 def _icon_files(theme: str, arrow: str, check: str = "#ffffff") -> dict[str, str]:
-    """Write the small SVG glyphs QSS needs (tick, arrows) once and return name -> QSS url path.
+    """Write the small SVG glyphs QSS needs (tick, radio dot, arrows) once; return name -> QSS url.
 
     QSS cannot draw a checkmark or an arrow by itself and has no data: URIs, so they live in a
     temp folder. Returns {} when that is not possible; the stylesheet then just omits the images.
@@ -70,6 +70,7 @@ def _icon_files(theme: str, arrow: str, check: str = "#ffffff") -> dict[str, str
                 'stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
                 18,
             ),
+            f"radio_{theme}": _svg(f'<circle cx="9" cy="9" r="4" fill="{check}"/>', 18),
             f"down_{theme}": _svg(f'<path d="M2.5 4.5 L6 8 L9.5 4.5" {stroke}/>', 12),
             f"up_{theme}": _svg(f'<path d="M2.5 7.5 L6 4 L9.5 7.5" {stroke}/>', 12),
         }
@@ -80,6 +81,7 @@ def _icon_files(theme: str, arrow: str, check: str = "#ffffff") -> dict[str, str
                 path.write_text(content, encoding="utf-8")
             out[name] = path.as_posix()
         out["check"] = out[f"check_{theme}"]
+        out["radio"] = out[f"radio_{theme}"]
         return out
     except OSError:
         _ICON_FAILED = True
@@ -742,6 +744,7 @@ def build_stylesheet(scale: int = 0, theme: str = "dark") -> str:
     def img(selector: str, name: str) -> str:
         return f'{selector} {{ image: url("{icons[name]}"); }}\n' if name in icons else ""
     check_css = img("QCheckBox::indicator:checked", "check")
+    radio_css = img("QRadioButton::indicator:checked", "radio")
     list_check_css = img("QListWidget::indicator:checked", "check")
     down_css = (
         img("QComboBox::down-arrow", f"down_{th}")
@@ -974,6 +977,28 @@ QCheckBox::indicator:checked {{
 {check_css}QCheckBox::indicator:disabled {{
     background-color: {p["field_dis"]};
     border-color: {p["border_soft"]};
+}}
+QRadioButton::indicator {{
+    width: 18px;
+    height: 18px;
+    border-radius: 9px;
+    border: 1px solid {p["border"]};
+    background-color: {p["field"]};
+}}
+QRadioButton::indicator:hover {{
+    border-color: {p["accent"]};
+}}
+QRadioButton::indicator:checked {{
+    background-color: {p["accent"]};
+    border-color: {p["accent"]};
+}}
+{radio_css}QRadioButton::indicator:disabled {{
+    background-color: {p["field_dis"]};
+    border-color: {p["border_soft"]};
+}}
+QRadioButton::indicator:checked:disabled {{
+    background-color: {p["border_hover"]};
+    border-color: {p["border_hover"]};
 }}
 QCheckBox:disabled, QRadioButton:disabled {{
     color: {p["empty"]};
