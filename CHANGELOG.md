@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 2.1.1 - 2026-12-19
+
+- The Schedule dialog's one-off mode now has separate **Date** and **Time** boxes: pick the date from the calendar popup and set the time with its own stepper box instead of typing it into a combined date/time field. Date/time and radio-button text are now styled consistently across all themes.
+
 ## 2.1.0 - 2026-12-19
 
 - Playlist jobs now keep a downloaded / estimated-total size in the details under the queue (for example `Playlist: 1.8 GB / ~5.2 GB`) while the Size column stays current-item only. Fetch Info stays fast: the initial total is estimated from the selected items' durations and the one probed item at the chosen quality/format (192 kbps output for audio-only), then refined with real item sizes as downloads start and finish. The estimate survives restarts and is recalculated or dropped when quality/format/audio changes.
