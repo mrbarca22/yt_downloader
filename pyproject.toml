@@ -1,6 +1,6 @@
 [project]
 name = "yt-downloader"
-version = "2.1.1"
+version = "2.1.2"
 description = "Desktop GUI for downloading videos, playlists, albums, and audio with yt-dlp"
 readme = "README.md"
 license = { text = "MIT" }

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 2.1.2 - 2026-12-19
+
+- Schedule times now have separate hour and minute boxes, each with its own steppers, plus an AM/PM selector — no need to click the hour or minute section before adjusting it. Applies to the one-off start time and both daily-window times.
+- The selected radio button in the Schedule dialog is now clearly visible in every theme.
+
 ## 2.1.1 - 2026-12-19
 
 - The Schedule dialog's one-off mode now has separate **Date** and **Time** boxes: pick the date from the calendar popup and set the time with its own stepper box instead of typing it into a combined date/time field. Date/time and radio-button text are now styled consistently across all themes.
