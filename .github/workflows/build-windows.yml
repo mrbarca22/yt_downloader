@@ -1,24 +1,128 @@
 name: Build Windows executable
 
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (for example v2.1.0). Leave empty for an artifact-only build."
+        required: false
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      release_tag: ${{ steps.release_tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Determine release tag
+        id: release_tag
+        shell: pwsh
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          $tag = ""
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $tag = $env:GITHUB_REF_NAME
+          } elseif ($env:INPUT_TAG) {
+            $tag = $env:INPUT_TAG.Trim()
+          }
+          if ($tag -and $tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$') {
+            throw "Release tag must look like v2.1.0 (got '$tag')."
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          if ($tag) {
+            Write-Host "Will publish GitHub Release $tag after the build."
+          } else {
+            Write-Host "Artifact-only build (no release tag)."
+          }
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller>=6
       - name: Build executable
         run: python -m PyInstaller --noconfirm --clean yt_downloader.spec
+      - name: Create SHA256 checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 dist/YTDownloader.exe).Hash.ToLowerInvariant()
+          "$hash  YTDownloader.exe" | Set-Content -Encoding ascii dist/YTDownloader.exe.sha256
+          Get-Content dist/YTDownloader.exe.sha256
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
           name: YTDownloader-windows
-          path: dist/YTDownloader.exe
+          path: |
+            dist/YTDownloader.exe
+            dist/YTDownloader.exe.sha256
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: needs.build.outputs.release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download executable
+        uses: actions/download-artifact@v4
+        with:
+          name: YTDownloader-windows
+          path: release-assets
+      - name: Prepare release notes
+        env:
+          TAG: ${{ needs.build.outputs.release_tag }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          version = tag[1:]
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          match = re.search(
+              rf"^## \[?{re.escape(version)}\]?.*?$\n(.*?)(?=^### Earlier unreleased work|^## |\Z)",
+              changelog,
+              flags=re.MULTILINE | re.DOTALL,
+          )
+          highlights = match.group(1).strip() if match else "- Windows executable release."
+          notes = f"""## YT Downloader {tag}
+
+          {highlights}
+
+          ## Download
+
+          Download `YTDownloader.exe` below and run it — Python is not required.
+          `YTDownloader.exe.sha256` contains the SHA-256 checksum of the executable.
+
+          Scheduled downloads only fire while the app is open or minimized; the app does not wake the computer.
+          """
+          Path("release-notes.md").write_text(notes, encoding="utf-8")
+          PY
+          cat release-notes.md
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.release_tag }}
+        run: |
+          assets=(release-assets/YTDownloader.exe release-assets/YTDownloader.exe.sha256)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${assets[@]}" --clobber
+            gh release edit "$TAG" --title "YT Downloader $TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" "${assets[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "YT Downloader $TAG" \
+              --notes-file release-notes.md
+          fi
