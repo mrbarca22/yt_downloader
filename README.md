@@ -1,12 +1,27 @@
+<div align="center">
+
+<img src="assets/icon.png" alt="YT Downloader icon" width="96">
+
 # YT Downloader
 
-[![Latest release](https://img.shields.io/github/v/release/mrbarca22/yt_downloader)](https://github.com/mrbarca22/yt_downloader/releases/latest)
+**A polished desktop downloader for videos, playlists, albums, and audio — powered by yt-dlp.**
+
+Queue, schedule, and fine-tune every download from a clean graphical interface,<br>
+with exact format control, subtitles, SponsorBlock, and 17 themes.
+
+[![Latest release](https://img.shields.io/github/v/release/mrbarca22/yt_downloader?label=release&color=2ea44f)](https://github.com/mrbarca22/yt_downloader/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/mrbarca22/yt_downloader/total?color=blue)](https://github.com/mrbarca22/yt_downloader/releases)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
+[![PySide6](https://img.shields.io/badge/UI-PySide6-41cd52)](https://doc.qt.io/qtforpython-6/)
+[![yt-dlp](https://img.shields.io/badge/engine-yt--dlp-red)](https://github.com/yt-dlp/yt-dlp)
+[![Windows build](https://github.com/mrbarca22/yt_downloader/actions/workflows/build-windows.yml/badge.svg)](https://github.com/mrbarca22/yt_downloader/actions/workflows/build-windows.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-YT Downloader is a desktop application for downloading videos, playlists, albums, and audio from sites supported by yt-dlp with a clean graphical interface. It is built with **PySide6** and powered by **yt-dlp**, with a focus on queue management, format control, reliability, and everyday usability.
+[**⬇ Download for Windows**](https://github.com/mrbarca22/yt_downloader/releases/latest/download/YTDownloader.exe) · [Feature tour](#feature-tour) · [Run from source](#run-from-source) · [Releases](#releases) · [Troubleshooting](#troubleshooting)
 
-[Download](#download) · [Feature tour](#feature-tour) · [Run from source](#run-from-source) · [Troubleshooting](#troubleshooting)
+</div>
+
+---
 
 ## Download
 
@@ -24,16 +39,18 @@ The executable is not code-signed, so Windows SmartScreen may warn before the fi
 
 ## Highlights
 
-- Download single videos, playlists, albums, batches, and selected playlist items from yt-dlp-supported sites
-- Manage downloads in a queue with pause, resume, retry, cancel, restore, and scheduling support
-- See per-item progress, downloaded/total size, speed, ETA, and an estimated playlist total
-- Choose video quality, pick an exact format after Fetch Info, or extract audio as MP3, M4A, or Opus
-- Download subtitles and thumbnails
-- Use SponsorBlock, filename templates, presets, download archives, and rate limits
-- Connect through a proxy or use browser cookies / `cookies.txt` when needed
-- Optionally use aria2c for transfers
-- Install local ffmpeg and Deno helpers with SHA-256 verification
-- Keep playlist selections between sessions, limit parallel info lookups, and customize the interface with 17 themes and font scaling
+| | |
+|---|---|
+| 🎬 **Any yt-dlp site** | Single videos, playlists, albums, batches, and hand-picked playlist items |
+| 🗂 **Real queue** | Pause, resume, retry, cancel, hold, rename, split playlists, restore after restart |
+| 📊 **Honest sizes** | Per-item progress, speed, ETA, and an estimated playlist total that refines as items land |
+| 🎚 **Exact formats** | Quality cap or an exact format (codec, container, size) after Fetch Info; audio as MP3 / M4A / Opus |
+| 💬 **Subtitles & covers** | Any offered subtitle language incl. auto-captions; thumbnails saved or embedded |
+| ⏰ **Scheduling** | One-off start times or a repeating daily window, even across midnight |
+| 🚫 **SponsorBlock** | Remove or chapter-mark sponsor / intro / outro segments |
+| 🌐 **Proxy & cookies** | HTTP/SOCKS5 proxy, browser cookies or `cookies.txt`, download archive, rate limits |
+| ⚡ **aria2c & helpers** | Multi-connection transfers; in-app ffmpeg/Deno install with SHA-256 verification |
+| 🎨 **17 themes** | Dark and light themes, font scaling, presets, clipboard autofill |
 
 ## Feature tour
 
@@ -153,6 +170,16 @@ Pick the theme and font scale with live preview, set the default folder, paralle
 
 ## How it works
 
+```mermaid
+flowchart LR
+    UI["🖥 PySide6 interface<br/>URL · options · queue"] --> Q["🗂 Download queue<br/>jobs · schedule · restore"]
+    Q --> CORE["⚙ ytcore<br/>yt-dlp integration"]
+    CORE --> YT["🌐 yt-dlp<br/>formats · subtitles · SponsorBlock"]
+    YT --> FF["🎞 ffmpeg<br/>merge · audio · thumbnails"]
+    FF --> OUT["📁 Your files"]
+    Q -. "progress · speed · ETA" .-> UI
+```
+
 YT Downloader separates the interface from the download engine. The GUI collects the URL and options, validates the important settings, and sends each job to a background queue. The queue runs yt-dlp with the selected format, subtitle, proxy, cookie, and post-processing options, then reports progress back to the interface. The window stays responsive while downloads run, and unfinished jobs can be restored after a restart instead of being lost.
 
 ## Reliability and safety
@@ -208,6 +235,17 @@ python yt_gui.py
 5. Use the job actions to pause, resume, retry, cancel, rename, or open the destination folder.
 
 For playlists or albums, fetch the list first when you want to select specific items or split the work into smaller jobs. Your ticks are remembered for the next session. For repeated downloads, save your preferred options as a preset.
+
+## Releases
+
+Every release ships a ready-to-run Windows executable plus its SHA-256 checksum — no Python needed:
+
+| File | What it is |
+|---|---|
+| [`YTDownloader.exe`](https://github.com/mrbarca22/yt_downloader/releases/latest/download/YTDownloader.exe) | The app, built on Windows by GitHub Actions |
+| `YTDownloader.exe.sha256` | Checksum to verify your download |
+
+See the [latest release](https://github.com/mrbarca22/yt_downloader/releases/latest) for notes, or the full [release history](https://github.com/mrbarca22/yt_downloader/releases) and [CHANGELOG.md](CHANGELOG.md).
 
 ## Windows executable
 
@@ -308,3 +346,11 @@ Check the in-app log viewer for yt-dlp and ffmpeg messages. Large playlists, thr
 ## License
 
 YT Downloader is released under the [MIT License](LICENSE).
+
+---
+
+<div align="center">
+
+Built with [PySide6](https://doc.qt.io/qtforpython-6/) and [yt-dlp](https://github.com/yt-dlp/yt-dlp) · [MIT License](LICENSE)
+
+</div>
