@@ -743,8 +743,13 @@ def build_stylesheet(scale: int = 0, theme: str = "dark") -> str:
         return f'{selector} {{ image: url("{icons[name]}"); }}\n' if name in icons else ""
     check_css = img("QCheckBox::indicator:checked", "check")
     list_check_css = img("QListWidget::indicator:checked", "check")
-    down_css = img("QComboBox::down-arrow", f"down_{th}") + img("QSpinBox::down-arrow", f"down_{th}")
-    up_css = img("QSpinBox::up-arrow", f"up_{th}")
+    down_css = (
+        img("QComboBox::down-arrow", f"down_{th}")
+        + img("QSpinBox::down-arrow", f"down_{th}")
+        + img("QDateEdit::down-arrow", f"down_{th}")
+        + img("QTimeEdit::down-arrow", f"down_{th}")
+    )
+    up_css = img("QSpinBox::up-arrow", f"up_{th}") + img("QTimeEdit::up-arrow", f"up_{th}")
 
     return f"""
 QMainWindow, QWidget#Root, QDialog {{
@@ -812,7 +817,7 @@ QLabel#ThumbPreview {{
     background-color: {p["bar_bg"]};
 }}
 
-QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{
+QLineEdit, QComboBox, QSpinBox, QDateEdit, QTimeEdit, QPlainTextEdit {{
     background-color: {p["field"]};
     color: {p["title_fg"]};
     border: 1px solid {p["border"]};
@@ -821,13 +826,13 @@ QLineEdit, QComboBox, QSpinBox, QPlainTextEdit {{
     font-size: {base}px;
     selection-background-color: {p["accent"]};
 }}
-QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QPlainTextEdit:hover {{
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDateEdit:hover, QTimeEdit:hover, QPlainTextEdit:hover {{
     border: 1px solid {p["border_hover"]};
 }}
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QPlainTextEdit:focus {{
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDateEdit:focus, QTimeEdit:focus, QPlainTextEdit:focus {{
     border: 1px solid {p["accent"]};
 }}
-QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled {{
+QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled, QDateEdit:disabled, QTimeEdit:disabled {{
     background-color: {p["field_dis"]};
     color: {p["empty"]};
 }}
@@ -853,10 +858,10 @@ QComboBox QAbstractItemView::item {{
     min-height: 22px;
 }}
 
-QSpinBox {{
+QSpinBox, QDateEdit, QTimeEdit {{
     padding-right: 30px;
 }}
-QSpinBox::up-button {{
+QSpinBox::up-button, QTimeEdit::up-button {{
     subcontrol-origin: border;
     subcontrol-position: top right;
     width: 22px;
@@ -864,7 +869,7 @@ QSpinBox::up-button {{
     border-top-right-radius: 7px;
     background: transparent;
 }}
-QSpinBox::down-button {{
+QSpinBox::down-button, QTimeEdit::down-button {{
     subcontrol-origin: border;
     subcontrol-position: bottom right;
     width: 22px;
@@ -872,7 +877,18 @@ QSpinBox::down-button {{
     border-bottom-right-radius: 7px;
     background: transparent;
 }}
-QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
+QSpinBox::up-button:hover, QSpinBox::down-button:hover,
+QTimeEdit::up-button:hover, QTimeEdit::down-button:hover {{
+    background-color: {p["btn_hover"]};
+}}
+QDateEdit::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    border: none;
+    border-left: 1px solid {p["border"]};
+    width: 24px;
+}}
+QDateEdit::drop-down:hover {{
     background-color: {p["btn_hover"]};
 }}
 {up_css}
@@ -895,7 +911,7 @@ QPushButton:disabled {{
     background-color: {p["btn_dis"]};
     color: {p["empty"]};
 }}
-QPushButton:focus, QComboBox:focus, QSpinBox:focus, QCheckBox:focus {{
+QPushButton:focus, QComboBox:focus, QSpinBox:focus, QDateEdit:focus, QTimeEdit:focus, QCheckBox:focus {{
     border: 1px solid {p["accent"]};
     outline: none;
 }}
@@ -936,7 +952,7 @@ QPushButton#SmallBtn {{
     font-size: {btn_sm_sz}px;
 }}
 
-QCheckBox {{
+QCheckBox, QRadioButton {{
     spacing: 8px;
     color: {p["fg"]};
     font-size: {base}px;
@@ -959,7 +975,7 @@ QCheckBox::indicator:checked {{
     background-color: {p["field_dis"]};
     border-color: {p["border_soft"]};
 }}
-QCheckBox:disabled {{
+QCheckBox:disabled, QRadioButton:disabled {{
     color: {p["empty"]};
 }}
 

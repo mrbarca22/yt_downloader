@@ -27,7 +27,16 @@ def test_thumb_preview_is_theme_aware():
 def test_stylesheet_covers_menu_tooltip_and_horizontal_scrollbar():
     for theme in ("dark", "light"):
         css = build_stylesheet(0, theme)
-        for sel in ("QMenu {", "QToolTip {", "QScrollBar:horizontal", "QSpinBox::up-button", "QFrame#Separator"):
+        for sel in (
+            "QMenu {",
+            "QToolTip {",
+            "QScrollBar:horizontal",
+            "QSpinBox::up-button",
+            "QDateEdit::drop-down",
+            "QTimeEdit::up-button",
+            "QTimeEdit::down-button",
+            "QFrame#Separator",
+        ):
             assert sel in css
         assert css.count("{") == css.count("}")
 

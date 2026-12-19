@@ -5,11 +5,11 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QDateTime, QEvent, QObject, QSize, Qt, QTime, QTimer, Signal
+from PySide6.QtCore import QDate, QEvent, QObject, QSize, Qt, QTime, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
-    QDateTimeEdit,
+    QDateEdit,
     QDialog,
     QFileDialog,
     QFormLayout,
@@ -428,7 +428,7 @@ class ScheduleDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Schedule Download — YT Downloader")
-        self.setMinimumWidth(430)
+        self.setMinimumWidth(500)
         self._cleared = False
         now = now or datetime.now()
 
@@ -441,21 +441,36 @@ class ScheduleDialog(QDialog):
         root.addWidget(head)
 
         self._once_radio = QRadioButton("Start once at:")
-        self._once_edit = QDateTimeEdit()
-        self._once_edit.setDisplayFormat("yyyy-MM-dd HH:mm")
-        self._once_edit.setCalendarPopup(True)
+        # Separate date and time boxes: the calendar popup covers the date,
+        # and the time gets its own stepper box instead of being typed into
+        # the tail of a combined date-time field.
+        self._once_date = QDateEdit()
+        self._once_date.setDisplayFormat("yyyy-MM-dd")
+        self._once_date.setCalendarPopup(True)
+        self._once_date.setToolTip("Pick a date")
+        self._once_time = QTimeEdit()
+        self._once_time.setToolTip("Pick a time (24-hour)")
         default_once = (now + timedelta(hours=1)).replace(second=0, microsecond=0)
-        self._once_edit.setDateTime(QDateTime(default_once))
+        self._once_date.setDate(QDate(default_once.date()))
+        self._once_time.setTime(QTime(default_once.hour, default_once.minute))
+        self._once_date_lbl = QLabel("Date")
+        self._once_time_lbl = QLabel("Time")
         once_row = QHBoxLayout()
         once_row.addWidget(self._once_radio)
-        once_row.addWidget(self._once_edit, 1)
+        once_row.addWidget(self._once_date_lbl)
+        once_row.addWidget(self._once_date, 1)
+        once_row.addWidget(self._once_time_lbl)
+        once_row.addWidget(self._once_time)
         root.addLayout(once_row)
 
         self._daily_radio = QRadioButton("Every day between:")
         self._window_start = QTimeEdit(QTime(2, 0))
         self._window_end = QTimeEdit(QTime(7, 0))
-        for edit in (self._window_start, self._window_end):
+        for edit in (self._once_time, self._window_start, self._window_end):
             edit.setDisplayFormat("HH:mm")
+            edit.setWrapping(True)
+            # Steppers adjust minutes first; click the hour to step hours.
+            edit.setCurrentSection(QTimeEdit.Section.MinuteSection)
         daily_row = QHBoxLayout()
         daily_row.addWidget(self._daily_radio)
         daily_row.addWidget(self._window_start)
@@ -480,7 +495,8 @@ class ScheduleDialog(QDialog):
         else:
             self._once_radio.setChecked(True)
             if schedule is not None and schedule.start_at is not None:
-                self._once_edit.setDateTime(QDateTime(schedule.start_at))
+                self._once_date.setDate(QDate(schedule.start_at.date()))
+                self._once_time.setTime(QTime(schedule.start_at.hour, schedule.start_at.minute))
         self._sync_enabled()
         self._once_radio.toggled.connect(self._sync_enabled)
         self._daily_radio.toggled.connect(self._sync_enabled)
@@ -502,8 +518,15 @@ class ScheduleDialog(QDialog):
         btn_row.addWidget(ok_btn)
         root.addLayout(btn_row)
 
+    def _once_datetime(self) -> datetime:
+        day = self._once_date.date().toPython()
+        clock = self._once_time.time().toPython()
+        return datetime(day.year, day.month, day.day, clock.hour, clock.minute)
+
     def _sync_enabled(self, *_args: object) -> None:
-        self._once_edit.setEnabled(self._once_radio.isChecked())
+        once = self._once_radio.isChecked()
+        for widget in (self._once_date, self._once_time, self._once_date_lbl, self._once_time_lbl):
+            widget.setEnabled(once)
         daily = self._daily_radio.isChecked()
         self._window_start.setEnabled(daily)
         self._window_end.setEnabled(daily)
@@ -524,7 +547,7 @@ class ScheduleDialog(QDialog):
                 self._window_start.time().toString("HH:mm"),
                 self._window_end.time().toString("HH:mm"),
             )
-        return Schedule.once(self._once_edit.dateTime().toPython().replace(second=0, microsecond=0))
+        return Schedule.once(self._once_datetime())
 
     def accept(self) -> None:  # noqa: D102 - Qt override
         if self._daily_radio.isChecked() and self._window_start.time() == self._window_end.time():
@@ -535,7 +558,7 @@ class ScheduleDialog(QDialog):
             )
             return
         if self._once_radio.isChecked():
-            start = self._once_edit.dateTime().toPython()
+            start = self._once_datetime()
             if start <= datetime.now():
                 QMessageBox.warning(
                     self,

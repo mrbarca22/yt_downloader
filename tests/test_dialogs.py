@@ -363,21 +363,31 @@ def test_ffmpeg_path_is_saved_in_values_and_reset_clears_it(make_dialog):
 def test_schedule_dialog_once_daily_and_clear():
     from datetime import datetime
 
-    from PySide6.QtCore import QDateTime, QTime
+    from PySide6.QtCore import QDate, QTime
+    from PySide6.QtWidgets import QDateEdit, QTimeEdit
 
     from dialogs import ScheduleDialog
     from dlqueue import Schedule
 
     app = QApplication.instance() or QApplication([])
     dlg = ScheduleDialog(None, now=datetime(2026, 1, 1, 12, 0))
-    dlg._once_edit.setDateTime(QDateTime(2026, 1, 2, 2, 0, 0))
-    assert dlg.schedule() == Schedule.once(datetime(2026, 1, 2, 2, 0))
+    # Separate date and time boxes, defaulting to now + 1 hour.
+    assert isinstance(dlg._once_date, QDateEdit) and dlg._once_date.calendarPopup()
+    assert isinstance(dlg._once_time, QTimeEdit)
+    assert dlg._once_date.displayFormat() == "yyyy-MM-dd"
+    assert dlg._once_time.displayFormat() == "HH:mm"
+    assert dlg.schedule() == Schedule.once(datetime(2026, 1, 1, 13, 0))
+
+    dlg._once_date.setDate(QDate(2026, 1, 2))
+    dlg._once_time.setTime(QTime(2, 30))
+    assert dlg.schedule() == Schedule.once(datetime(2026, 1, 2, 2, 30))
 
     dlg._daily_radio.setChecked(True)
     dlg._window_start.setTime(QTime(23, 0))
     dlg._window_end.setTime(QTime(7, 0))
     assert dlg.schedule() == Schedule.daily("23:00", "07:00")
-    assert not dlg._once_edit.isEnabled() and dlg._window_start.isEnabled()
+    assert not dlg._once_date.isEnabled() and not dlg._once_time.isEnabled()
+    assert dlg._window_start.isEnabled() and dlg._window_end.isEnabled()
 
     existing = Schedule.daily("02:00", "07:00")
     dlg2 = ScheduleDialog(None, existing, allow_clear=True)
@@ -386,4 +396,47 @@ def test_schedule_dialog_once_daily_and_clear():
     assert dlg2.cleared and dlg2.schedule() is None
     dlg.deleteLater()
     dlg2.deleteLater()
+    app.processEvents()
+
+
+def test_schedule_dialog_existing_once_round_trips():
+    from datetime import datetime
+
+    from dialogs import ScheduleDialog
+    from dlqueue import Schedule
+
+    app = QApplication.instance() or QApplication([])
+    existing = Schedule.once(datetime(2027, 3, 4, 5, 6))
+    dlg = ScheduleDialog(None, existing, allow_clear=True)
+    assert dlg._once_radio.isChecked()
+    assert dlg._once_date.date().toPython().isoformat() == "2027-03-04"
+    assert dlg._once_time.time().toString("HH:mm") == "05:06"
+    assert dlg.schedule() == existing
+    dlg.deleteLater()
+    app.processEvents()
+
+
+def test_schedule_dialog_rejects_past_once(monkeypatch):
+    from datetime import datetime
+
+    from PySide6.QtCore import QDate, QTime
+    from PySide6.QtWidgets import QDialog
+
+    import dialogs
+    from dialogs import ScheduleDialog
+
+    app = QApplication.instance() or QApplication([])
+    warnings = []
+    monkeypatch.setattr(
+        dialogs.QMessageBox,
+        "warning",
+        staticmethod(lambda *args: warnings.append(args)),
+    )
+    dlg = ScheduleDialog(None, now=datetime(2026, 1, 1, 12, 0))
+    dlg._once_date.setDate(QDate(2020, 1, 1))
+    dlg._once_time.setTime(QTime(2, 0))
+    dlg.accept()
+    assert warnings and "in the future" in warnings[0][2]
+    assert dlg.result() != QDialog.DialogCode.Accepted
+    dlg.deleteLater()
     app.processEvents()
