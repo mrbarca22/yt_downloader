@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QProcess, QSize, Qt, QTimer, QUrl, Signal
@@ -40,8 +41,23 @@ from PySide6.QtWidgets import (
 import help_content
 import power
 import ytcore
-from dialogs import BatchImportDialog, HelpDialog, JobOptionsDialog, PowerCountdownDialog, SettingsDialog
-from dlqueue import DownloadQueue, Job, JobStatus
+from dialogs import (
+    BatchImportDialog,
+    HelpDialog,
+    JobOptionsDialog,
+    PowerCountdownDialog,
+    ScheduleDialog,
+    SettingsDialog,
+)
+from dlqueue import (
+    DownloadQueue,
+    Job,
+    JobStatus,
+    PlaylistSizeTracker,
+    Schedule,
+    schedule_is_due,
+    schedule_summary,
+)
 from settings import (
     DEFAULT_OUTPUT_DIR,
     SETTINGS_FILE,
@@ -192,6 +208,7 @@ class YTDownloaderWindow(QMainWindow):
         self._job_info: dict[int, ytcore.MediaInfo] = {}  # what the site offers, per queued job
         # jobs whose info is being fetched right now -> what to do with the result
         self._job_info_pending: dict[int, Callable[[ytcore.MediaInfo | None, str], None]] = {}
+        self._pending_schedule: Schedule | None = None  # schedule for the next added download(s)
 
         workers_init = max(1, min(8, int(self._settings.get("workers", 3))))
         self._queue = DownloadQueue(workers=workers_init, on_update=lambda j: self.job_updated.emit(j.id))
@@ -223,6 +240,13 @@ class YTDownloaderWindow(QMainWindow):
         self._apply_compact_mode()
         self._run_dependency_check()
         self._restore_unfinished_jobs()
+        # Schedules only fire while the app is open/minimized: check every
+        # 15 s, and once now so overdue one-off / in-window daily jobs start.
+        self._schedule_timer = QTimer(self)
+        self._schedule_timer.setInterval(15_000)
+        self._schedule_timer.timeout.connect(self._tick_schedule)
+        self._schedule_timer.start()
+        self._tick_schedule()
         self._update_counters()
         QTimer.singleShot(0, self._autofill_from_clipboard)
 
@@ -713,6 +737,16 @@ class YTDownloaderWindow(QMainWindow):
         self._add_paused_cb.toggled.connect(lambda _on: self._persist_settings())
         strip_lay.addWidget(self._add_paused_cb)
 
+        self._schedule_btn = QPushButton("Schedule...")
+        self._schedule_btn.setObjectName("SmallBtn")
+        self._schedule_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._schedule_btn.setToolTip(
+            "Schedule the next download: start once at a date/time, or only inside a daily window. "
+            "The app must stay open or minimized."
+        )
+        self._schedule_btn.clicked.connect(self._choose_pending_schedule)
+        strip_lay.addWidget(self._schedule_btn)
+
         self._thumb_chk = QCheckBox("Save Thumbnail (.jpg)")
         self._thumb_chk.setChecked(bool(self._settings.get("save_thumbnail", True)))
         self._thumb_chk.toggled.connect(lambda _on: self._persist_settings())
@@ -894,6 +928,9 @@ class YTDownloaderWindow(QMainWindow):
         self._queue_table.split_requested.connect(self._split_playlist)
         self._queue_table.hold_requested.connect(self._hold_job)
         self._queue_table.release_requested.connect(self._release_job)
+        self._queue_table.schedule_requested.connect(self._schedule_job)
+        self._queue_table.start_now_requested.connect(self._start_now_job)
+        self._queue_table.cancel_schedule_requested.connect(self._cancel_schedule_job)
         self._queue_table.output_requested.connect(lambda: self._output_btn.setChecked(True))
 
         # The yt-dlp output of the selected (or running) download, shown in place of the table.
@@ -1018,6 +1055,7 @@ class YTDownloaderWindow(QMainWindow):
             (self._update_btn, "update_btn"),
             (self._quality_cb, "quality_cb"),
             (self._format_cb, "format_cb"),
+            (self._schedule_btn, "schedule_btn"),
             (self._audio_fmt_cb, "audio_fmt_cb"),
             (self._items_input, "items_input"),
             (self._workers_spin, "workers_spin"),
@@ -1446,6 +1484,7 @@ class YTDownloaderWindow(QMainWindow):
         old.shutdown(wait=False)
         self._queue = DownloadQueue(workers=workers, on_update=lambda j: self.job_updated.emit(j.id))
         self._queue.adopt_jobs(history)
+        self._queue.tick_schedule()
 
     def _apply_pending_workers(self) -> None:
         if self._pending_workers is not None and self._queue_is_idle():
@@ -1587,6 +1626,7 @@ class YTDownloaderWindow(QMainWindow):
                 added += 1
         if added:
             self._say("Batch import: added {added} URL(s) to the download queue.", added=added)
+            self._set_pending_schedule(None)  # the schedule was for this batch
 
     def _set_items_text(self, txt: str) -> None:
         self._updating_items_text = True
@@ -1648,6 +1688,88 @@ class YTDownloaderWindow(QMainWindow):
             return "download"
         return None
 
+    def _set_pending_schedule(self, schedule: Schedule | None) -> None:
+        self._pending_schedule = schedule
+        if schedule is None:
+            self._schedule_btn.setText("Schedule...")
+        else:
+            self._schedule_btn.setText(f"Scheduled: {schedule_summary(schedule)}")
+
+    def _choose_pending_schedule(self) -> None:
+        dlg = ScheduleDialog(self, self._pending_schedule, allow_clear=True)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        schedule = dlg.schedule()
+        self._set_pending_schedule(schedule)
+        if schedule is None:
+            self._say_raw("Schedule cleared. The next download will start normally.")
+        else:
+            self._say_raw(
+                f"Next download scheduled ({schedule_summary(schedule)}). "
+                "Keep the app open or minimized."
+            )
+
+    def _tick_schedule(self) -> None:
+        changed = self._queue.tick_schedule()
+        for job_id in changed:
+            job = self._queue_table.job(job_id)
+            if job is not None:
+                self._queue_table.update_from_job(job)
+        if changed:
+            self._update_counters()
+            self._refresh_details()
+
+    def _make_playlist_size_tracker(
+        self,
+        url: str,
+        *,
+        is_playlist: bool,
+        from_card: bool,
+        selected_indices: list[int],
+        dense_items: str | None,
+        audio_only: bool,
+        max_height: int | None,
+        manual_format: str | None,
+        clip_start: str,
+        clip_end: str,
+    ) -> PlaylistSizeTracker | None:
+        """Initial playlist-total estimate from Fetch Info, without probing every item."""
+        if not is_playlist:
+            return None
+        info = self._fetched_info
+        if info is None or self._fetched_url != url or not info.entries:
+            # No fetched entries: the tracker still accumulates real item
+            # sizes as they download and estimates the rest from their average.
+            return PlaylistSizeTracker(audio_only=audio_only)
+        if from_card:
+            wanted = set(selected_indices)
+            entries = [e for e in info.entries if e.index in wanted]
+        elif dense_items:
+            wanted = parse_indices_spec(dense_items, len(info.entries))
+            entries = [e for e in info.entries if e.index in wanted] or list(info.entries)
+        else:
+            entries = list(info.entries)
+        start_s = ytcore.parse_time_to_seconds(clip_start) or 0.0
+        end_s = ytcore.parse_time_to_seconds(clip_end)
+        durations: list[int | None] = []
+        for entry in entries:
+            if not entry.duration:
+                durations.append(None)
+                continue
+            effective = float(entry.duration)
+            if end_s is not None:
+                effective = min(effective, end_s)
+            effective = max(0.0, effective - start_s)
+            durations.append(int(effective) if effective > 0 else None)
+        estimates = ytcore.estimate_playlist_item_bytes(
+            info,
+            durations,
+            audio_only=audio_only,
+            max_height=max_height,
+            manual_format=manual_format,
+        )
+        return PlaylistSizeTracker(durations=durations, estimates=estimates, audio_only=audio_only)
+
     def _add_download(self) -> None:
         url = self._url_input.text().strip()
         if not url:
@@ -1656,10 +1778,16 @@ class YTDownloaderWindow(QMainWindow):
         # The Download button is the big obvious one, so pressing it before
         # Fetch Info used to silently lock in the best quality. Ask instead —
         # unless the download would be audio-only (no quality to pick) or
-        # staged paused (quality can still be changed before it starts).
+        # staged paused/scheduled for later (quality can still be changed
+        # before it starts; a schedule that is already due does not skip it).
+        scheduled_later = (
+            self._pending_schedule is not None
+            and not schedule_is_due(self._pending_schedule, datetime.now())
+        )
         if (
             not self._audio_chk.isChecked()
             and not self._add_paused_cb.isChecked()
+            and not scheduled_later
             and (self._fetched_info is None or self._fetched_url != url)
         ):
             choice = self._confirm_unfetched_download()
@@ -1725,7 +1853,20 @@ class YTDownloaderWindow(QMainWindow):
                 items = compress_indices_to_spec(sel_indices, card.total) or items
             else:
                 items = None
+        dense_items = items
         items = self._to_source_items(items, url, is_pl)
+        playlist_size = self._make_playlist_size_tracker(
+            url,
+            is_playlist=is_pl,
+            from_card=from_card,
+            selected_indices=sel_indices,
+            dense_items=dense_items,
+            audio_only=audio_only,
+            max_height=max_height,
+            manual_format=manual_format,
+            clip_start=clip_start,
+            clip_end=clip_end,
+        )
         label = self._fetched_info.title if (self._fetched_info and self._fetched_url == url) else None
         archive_path = (
             str(self._settings.get("archive_file", SETTINGS_FILE.parent / "download_archive.txt"))
@@ -1748,6 +1889,8 @@ class YTDownloaderWindow(QMainWindow):
             out_dir,
             label=label,
             hold=self._add_paused_cb.isChecked(),
+            schedule=self._pending_schedule,
+            playlist_size=playlist_size,
             audio_only=audio_only,
             audio_format=audio_fmt,
             max_height=max_height,
@@ -1818,7 +1961,10 @@ class YTDownloaderWindow(QMainWindow):
             # The list may still hold the previous video's resolutions: back to the generic one.
             self._reset_qualities()
             self._select_quality(max_height)
+        if clear_inputs:
+            self._set_pending_schedule(None)  # one schedule, one download
         self._update_counters()
+        self._refresh_details()
         return True
 
     def _close_playlist(self) -> None:
@@ -1859,6 +2005,36 @@ class YTDownloaderWindow(QMainWindow):
 
     def _release_job(self, job_id: int) -> None:
         self._queue.release(job_id)
+
+    def _schedule_job(self, job_id: int) -> None:
+        job = self._queue_table.job(job_id)
+        if job is None or job.status is JobStatus.DONE:
+            return
+        dlg = ScheduleDialog(self, job.schedule)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        schedule = dlg.schedule()
+        if schedule is not None and self._queue.schedule_job(job_id, schedule):
+            self._say_raw(
+                f"Scheduled ({schedule_summary(schedule)}). Keep the app open or minimized."
+            )
+        self._queue_table.update_from_job(job)
+        self._update_counters()
+        self._refresh_details()
+
+    def _start_now_job(self, job_id: int) -> None:
+        job = self._queue_table.job(job_id)
+        if job is not None and self._queue.start_now(job_id):
+            self._queue_table.update_from_job(job)
+            self._update_counters()
+            self._refresh_details()
+
+    def _cancel_schedule_job(self, job_id: int) -> None:
+        job = self._queue_table.job(job_id)
+        if job is not None and self._queue.cancel_schedule(job_id):
+            self._queue_table.update_from_job(job)
+            self._update_counters()
+            self._refresh_details()
 
     def _pause_job(self, job_id: int) -> None:
         self._queue.pause(job_id)
@@ -2134,6 +2310,7 @@ class YTDownloaderWindow(QMainWindow):
             )
             if ans != QMessageBox.StandardButton.Yes:
                 return
+        schedule, manual_pause = job.schedule, job.schedule_manual_pause
         if job.status is JobStatus.PENDING:
             self._queue.cancel(job_id)
         removed = self._queue.remove([job_id])
@@ -2143,14 +2320,54 @@ class YTDownloaderWindow(QMainWindow):
         self._forget_job_info(removed)
         self._queue_table.remove_jobs(removed)
         for item in plan:
-            new = self._queue.add(item.url, item.output_dir, label=item.label, **item.options)
+            # Split jobs are single videos: no playlist-total tracker, but a
+            # schedule on the playlist job carries over to each item.
+            new = self._queue.add(
+                item.url,
+                item.output_dir,
+                label=item.label,
+                schedule=schedule,
+                schedule_manual_pause=manual_pause,
+                **item.options,
+            )
             self._queue_table.update_from_job(new)
         self._say_raw(f"Split into {len(plan)} downloads.")
         self._update_counters()
         self._refresh_details()
 
     def _apply_job_options(self, job: Job, values: dict) -> None:
+        size_keys = ("audio_only", "max_height", "manual_format")
+        old_size_options = {key: job.options.get(key) for key in size_keys}
         applied = all([self._queue.set_option(job.id, key, value) for key, value in values.items()])
+        if applied and job.playlist_size is not None and any(
+            key in values and values[key] != old_size_options[key] for key in size_keys
+        ):
+            # Quality/format/audio changed on a held/scheduled/paused playlist:
+            # recalculate unfinished estimates from the probed item when we
+            # have it, otherwise drop the stale total instead of showing it.
+            tracker = job.playlist_size
+            info = self._job_info.get(job.id)
+            audio_only = bool(job.options.get("audio_only"))
+            estimates = (
+                ytcore.estimate_playlist_item_bytes(
+                    info,
+                    tracker.durations,
+                    audio_only=audio_only,
+                    max_height=job.options.get("max_height"),
+                    manual_format=job.options.get("manual_format"),
+                )
+                if info is not None
+                else []
+            )
+            if estimates and any(estimate is not None for estimate in estimates):
+                tracker.replace_estimates(estimates, audio_only=audio_only)
+            else:
+                tracker.invalidate_estimates()
+                tracker.audio_only = audio_only
+            if job.index not in tracker.completed:
+                job.downloaded_bytes = None
+                job.total_bytes = None
+                job.total_bytes_estimated = False
         self._queue_table.update_from_job(job)
         self._refresh_details()
         if not applied:
@@ -2195,7 +2412,11 @@ class YTDownloaderWindow(QMainWindow):
         if self._after_action() == power.NONE or self._power_pending:
             return
         c = self._queue.counts()
-        if c[JobStatus.RUNNING] or c[JobStatus.PENDING]:
+        scheduled_pending = any(
+            j.schedule is not None and not j.is_finished for j in self._queue.jobs
+        )
+        if c[JobStatus.RUNNING] or c[JobStatus.PENDING] or c[JobStatus.SCHEDULED] or scheduled_pending:
+            # Never power off before a scheduled download has had its turn.
             self._power_busy_seen = True
             return
         # A quick job can finish before the UI ever sees it running, so a newly finished one counts too.
@@ -2244,6 +2465,7 @@ class YTDownloaderWindow(QMainWindow):
             f"{'Done'}: {c[JobStatus.DONE]}   •   "
             f"{'Failed'}: {c[JobStatus.FAILED]}"
             + (f"   •   On hold: {c[JobStatus.HELD]}" if c[JobStatus.HELD] else "")
+            + (f"   •   Scheduled: {c[JobStatus.SCHEDULED]}" if c[JobStatus.SCHEDULED] else "")
         )
         jobs = [j for j in self._queue.jobs if j.status is not JobStatus.HELD]  # held ones don't count
         if jobs:

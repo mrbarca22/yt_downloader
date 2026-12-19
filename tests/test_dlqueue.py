@@ -571,3 +571,208 @@ def test_cancel_all_cancels_held_jobs_and_adopt_keeps_them(monkeypatch):
     q2.adopt_jobs([held])
     assert q2.jobs == [held]
     q2.shutdown()
+
+
+# ----- playlist size tracker -----
+def test_playlist_size_tracker_refines_estimates_with_actual_sizes():
+    from dlqueue import PlaylistSizeTracker
+
+    tracker = PlaylistSizeTracker(
+        durations=[60, 120, None],
+        estimates=[600, 1200, 900],  # unknown duration used the 90s average
+    )
+    assert tracker.downloaded_so_far() == 0
+    assert tracker.estimated_total(3) == 2700
+
+    tracker.note_current(1, 250, 500)  # real total replaces the 600 guess
+    assert tracker.downloaded_so_far() == 250
+    assert tracker.estimated_total(3) == 2600
+    tracker.note_finished(1, 500, 500)
+    tracker.note_current(2, 300, 1500)
+    assert tracker.downloaded_so_far() == 800
+    assert tracker.estimated_total(3) == 2900
+
+    # Item 2 is skipped/unavailable: only arrived bytes settle, estimate drops.
+    tracker.note_current(3, 0, 900)
+    assert tracker.completed[2] == 300
+    assert tracker.estimated_total(3) == 1700
+
+
+def test_playlist_size_tracker_no_basis_and_audio_output_scaling():
+    from dlqueue import PlaylistSizeTracker
+
+    tracker = PlaylistSizeTracker(durations=[None, None], estimates=[None, None])
+    assert tracker.estimated_total(2) is None  # no invented total
+    tracker.note_current(1, 100, 1000)
+    assert tracker.downloaded_so_far() == 100
+    assert tracker.estimated_total(2) == 2000  # average actual fills the rest
+
+    audio = PlaylistSizeTracker(durations=[100, 100], estimates=[2_400_000, 2_400_000], audio_only=True)
+    audio.note_current(1, 500, 1000)  # half the source stream downloaded
+    assert audio.current_total == 2_400_000  # 192 kbps output, not source size
+    assert audio.downloaded_so_far() == 1_200_000
+
+
+def test_playlist_size_and_schedule_survive_job_roundtrip():
+    from datetime import datetime, timedelta
+
+    from dlqueue import Job, PlaylistSizeTracker, Schedule
+
+    tracker = PlaylistSizeTracker(durations=[60, 60], estimates=[600, 600], completed={1: 500})
+    schedule = Schedule.once(datetime.now() + timedelta(days=1))
+    job = Job(
+        id=1,
+        url="https://x/pl",
+        output_dir="out",
+        options={"playlist": True},
+        index=2,
+        total=2,
+        playlist_size=tracker,
+        schedule=schedule,
+    )
+    job._settle(JobStatus.SCHEDULED, "Scheduled")
+    clone = Job.from_dict(job.to_dict())
+    assert clone.status is JobStatus.SCHEDULED
+    assert clone.schedule == schedule
+    assert clone.playlist_size is not None
+    assert clone.playlist_size.completed == {1: 500}
+    assert clone.playlist_size.estimated_total(2) == 1100
+
+
+# ----- scheduling -----
+def test_daily_window_logic_crossing_midnight():
+    from datetime import datetime
+
+    from dlqueue import Schedule, daily_window_contains, next_daily_window_start
+
+    schedule = Schedule.daily("23:00", "07:00")
+    assert daily_window_contains(schedule, datetime(2026, 1, 1, 23, 30))
+    assert daily_window_contains(schedule, datetime(2026, 1, 2, 6, 59))
+    assert not daily_window_contains(schedule, datetime(2026, 1, 2, 7, 0))
+    assert not daily_window_contains(schedule, datetime(2026, 1, 2, 12, 0))
+    assert next_daily_window_start(schedule, datetime(2026, 1, 2, 12, 0)) == datetime(2026, 1, 2, 23, 0)
+    assert next_daily_window_start(schedule, datetime(2026, 1, 2, 6, 0)) == datetime(2026, 1, 1, 23, 0)
+
+    day = Schedule.daily("02:00", "07:00")
+    assert daily_window_contains(day, datetime(2026, 1, 1, 2, 0))
+    assert not daily_window_contains(day, datetime(2026, 1, 1, 7, 0))
+    with pytest.raises(ValueError):
+        Schedule.daily("02:00", "02:00")
+
+
+def test_one_off_schedule_waits_then_tick_starts_it(monkeypatch):
+    from datetime import datetime, timedelta
+
+    from dlqueue import Schedule
+
+    started = []
+    monkeypatch.setattr(ytcore, "download", lambda url, out, **kw: started.append(url) or 0)
+    q = DownloadQueue(workers=1)
+    now = datetime(2026, 1, 1, 12, 0)
+    job = q.add("later", "o", schedule=Schedule.once(now + timedelta(hours=2)), now=now)
+    assert job.status is JobStatus.SCHEDULED and "starts 2026-01-01 14:00" in job.stage
+    assert q.tick_schedule(now + timedelta(hours=1)) == []
+    time.sleep(0.05)
+    assert started == []
+    # Overdue at launch/tick: starts, and the one-off schedule is spent.
+    assert q.tick_schedule(now + timedelta(hours=3)) == [job.id]
+    assert wait_for(lambda: job.status is JobStatus.DONE)
+    assert started == ["later"] and job.schedule is None
+    q.shutdown()
+
+
+def test_daily_window_pauses_at_end_and_resumes_next_window(monkeypatch):
+    from datetime import datetime
+
+    from dlqueue import Schedule
+
+    started = threading.Event()
+    calls = 0
+
+    def fake(url, out, progress_hook=None, **kw):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started.set()
+            for _ in range(500):
+                progress_hook({"status": "downloading", "downloaded_bytes": 1, "total_bytes": 10})
+                time.sleep(0.01)
+            return 0
+        return 0
+
+    monkeypatch.setattr(ytcore, "download", fake)
+    clock = [datetime(2026, 1, 1, 3, 0)]
+    q = DownloadQueue(workers=1, now_provider=lambda: clock[0])
+    job = q.add("night", "o", schedule=Schedule.daily("02:00", "07:00"), now=clock[0])
+    assert started.wait(2)
+    clock[0] = datetime(2026, 1, 1, 7, 0)
+    q.tick_schedule(clock[0])  # window ends
+    assert wait_for(lambda: job.status is JobStatus.SCHEDULED)
+    assert job.schedule is not None and not job.schedule_manual_pause
+    clock[0] = datetime(2026, 1, 1, 12, 0)
+    q.tick_schedule(clock[0])  # still outside: no resume
+    time.sleep(0.05)
+    assert job.status is JobStatus.SCHEDULED and calls == 1
+    clock[0] = datetime(2026, 1, 2, 2, 0)
+    q.tick_schedule(clock[0])  # next window
+    assert wait_for(lambda: job.status is JobStatus.DONE)
+    assert calls == 2 and job.schedule is None
+    q.shutdown()
+
+
+def test_manual_pause_of_scheduled_job_blocks_auto_resume(monkeypatch):
+    from datetime import datetime
+
+    from dlqueue import Schedule
+
+    started = threading.Event()
+    calls = 0
+
+    def fake(url, out, progress_hook=None, **kw):
+        nonlocal calls
+        calls += 1
+        started.set()
+        for _ in range(500):
+            progress_hook({"status": "downloading", "downloaded_bytes": 1, "total_bytes": 10})
+            time.sleep(0.01)
+        return 0
+
+    monkeypatch.setattr(ytcore, "download", fake)
+    clock = [datetime(2026, 1, 1, 3, 0)]
+    q = DownloadQueue(workers=1, now_provider=lambda: clock[0])
+    job = q.add("night", "o", schedule=Schedule.daily("02:00", "07:00"), now=clock[0])
+    assert started.wait(2)
+    q.pause(job.id)  # manual pause
+    assert wait_for(lambda: job.status is JobStatus.PAUSED)
+    assert job.schedule_manual_pause is True
+    assert q.resume(job.id) is False  # plain resume would fight the schedule
+    clock[0] = datetime(2026, 1, 2, 3, 0)
+    q.tick_schedule(clock[0])  # next window: still no auto-resume
+    time.sleep(0.05)
+    assert job.status is JobStatus.PAUSED and calls == 1
+    # Start Now clears the schedule and runs immediately.
+    monkeypatch.setattr(ytcore, "download", lambda url, out, **kw: 0)
+    assert q.start_now(job.id) is True
+    assert wait_for(lambda: job.status is JobStatus.DONE)
+    assert job.schedule is None and not job.schedule_manual_pause
+    q.shutdown()
+
+
+def test_schedule_controls_hold_cancel_and_reschedule(monkeypatch):
+    from datetime import datetime, timedelta
+
+    from dlqueue import Schedule
+
+    monkeypatch.setattr(ytcore, "download", lambda url, out, **kw: 0)
+    q = DownloadQueue(workers=1)
+    now = datetime(2026, 1, 1, 12, 0)
+    job = q.add("u", "o", hold=True)
+    assert q.schedule_job(job.id, Schedule.once(now + timedelta(hours=1)), now=now) is True
+    assert job.status is JobStatus.SCHEDULED
+    assert q.cancel_schedule(job.id) is True
+    assert job.status is JobStatus.HELD and job.schedule is None
+    assert q.schedule_job(job.id, Schedule.daily("02:00", "07:00"), now=now) is True
+    assert job.status is JobStatus.SCHEDULED and "next 2026-01-02 02:00" in job.stage
+    assert q.hold(job.id) is True  # manual hold clears the schedule
+    assert job.status is JobStatus.HELD and job.schedule is None
+    q.shutdown()

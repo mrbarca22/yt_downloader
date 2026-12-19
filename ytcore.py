@@ -191,6 +191,12 @@ class MediaInfo:
     subtitles: list[SubtitleTrack] = field(default_factory=list)
     extractor: str | None = None
     formats: list[FormatOption] = field(default_factory=list)
+    # Size-estimate basis from the one fully probed item (the first usable
+    # playlist entry, or the single video itself). Fetch Info deliberately
+    # does not probe every playlist item, so playlist totals are estimated
+    # from this item's bytes-per-second and the selected items' durations.
+    probed_duration: int | None = None
+    best_audio_filesize: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1058,6 +1064,73 @@ def parse_formats(formats: list[dict[str, Any]]) -> list[FormatOption]:
     )
 
 
+def best_audio_filesize(formats: list[dict[str, Any]]) -> int | None:
+    """Largest reported size among audio-only formats (the stream merged with video)."""
+    sizes = [
+        int(size)
+        for f in formats
+        if f.get("vcodec") in (None, "none") and f.get("acodec") not in (None, "none")
+        for size in [f.get("filesize") or f.get("filesize_approx")]
+        if isinstance(size, (int, float)) and size > 0
+    ]
+    return max(sizes, default=None)
+
+
+AUDIO_OUTPUT_BYTES_PER_SECOND = 192_000 // 8  # FFmpegExtractAudio preferredquality="192"
+
+
+def estimate_playlist_item_bytes(
+    info: MediaInfo,
+    durations: list[int | None],
+    *,
+    audio_only: bool = False,
+    max_height: int | None = None,
+    manual_format: str | None = None,
+) -> list[int | None]:
+    """Per-item size estimates for selected playlist items, without probing each one.
+
+    The rate comes from the single probed item at the chosen quality/exact
+    format (plus the best-audio stream when the video format has none), or
+    from the fixed 192 kbps audio output for audio-only jobs. Items with an
+    unknown duration use the average known selected duration, falling back
+    to the probed item's duration. With no usable basis every entry is None
+    rather than an invented number.
+    """
+    known = [d for d in durations if d and d > 0]
+    average = (sum(known) / len(known)) if known else info.probed_duration
+    if not average:
+        return [None] * len(durations)
+    if audio_only:
+        rate = float(AUDIO_OUTPUT_BYTES_PER_SECOND)
+    else:
+        basis: int | None = None
+        if manual_format:
+            fmt = next((f for f in info.formats if f.selector == manual_format), None)
+            if fmt is None or not fmt.filesize:
+                return [None] * len(durations)  # exact format unknown: no stale fallback
+            basis = fmt.filesize + (0 if fmt.has_audio else (info.best_audio_filesize or 0))
+        if basis is None:
+            quality = None
+            if max_height:
+                at_or_below = [q for q in info.qualities if q.height <= max_height]
+                quality = at_or_below[0] if at_or_below else (info.qualities[-1] if info.qualities else None)
+            elif info.qualities:
+                quality = info.qualities[0]
+            if quality is not None and quality.filesize:
+                basis = quality.filesize + (info.best_audio_filesize or 0)
+        if basis is None:
+            sized = [f for f in info.formats if f.filesize]
+            if max_height:
+                sized = [f for f in sized if (f.height or 0) <= max_height] or sized
+            if sized:
+                fmt = max(sized, key=lambda f: f.filesize or 0)
+                basis = (fmt.filesize or 0) + (0 if fmt.has_audio else (info.best_audio_filesize or 0))
+        if not basis or not info.probed_duration:
+            return [None] * len(durations)
+        rate = basis / info.probed_duration
+    return [int(rate * (d if d and d > 0 else average)) for d in durations]
+
+
 def _extractor_name(info: dict[str, Any]) -> str | None:
     raw = info.get("extractor_key") or info.get("extractor")
     return str(raw) if raw else None
@@ -1166,7 +1239,8 @@ def fetch_info(
             )
         # The first entry may be private/deleted/region-locked: probe a few before giving up.
         first: dict[str, Any] = {}
-        for cand in entries[:3]:
+        probed_entry: PlaylistItem | None = None
+        for cand, cand_item in zip(entries[:3], items[:3], strict=False):
             try:
                 first = _extract_video(
                     _entry_url(cand),
@@ -1174,6 +1248,7 @@ def fetch_info(
                     cookies_file=cookies_file,
                     cookies_from_browser=cookies_from_browser,
                 )
+                probed_entry = cand_item
                 break
             except Exception as exc:  # noqa: BLE001
                 log.info("Could not probe playlist entry for qualities: %s", exc)
@@ -1190,6 +1265,12 @@ def fetch_info(
             subtitles=parse_subtitles(first),
             extractor=_extractor_name(info) or _extractor_name(first),
             formats=parse_formats(first.get("formats") or []),
+            probed_duration=(
+                int(first["duration"])
+                if isinstance(first.get("duration"), (int, float)) and first["duration"] > 0
+                else (probed_entry.duration if probed_entry is not None else None)
+            ),
+            best_audio_filesize=best_audio_filesize(first.get("formats") or []),
         )
 
     video = (
@@ -1215,6 +1296,8 @@ def fetch_info(
         subtitles=parse_subtitles(video),
         extractor=_extractor_name(video) or _extractor_name(info),
         formats=parse_formats(video.get("formats") or []),
+        probed_duration=int(dur) if isinstance(dur, (int, float)) and dur > 0 else None,
+        best_audio_filesize=best_audio_filesize(video.get("formats") or []),
     )
 
 

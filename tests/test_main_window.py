@@ -1275,3 +1275,128 @@ def test_every_dialog_setting_is_copied_back_after_saving(make_window):
         "embed_thumbnail", "subtitles_en", "subtitles_fa", "sponsorblock_remove", "clear_archive",
     }
     assert set(dlg.values()) - handled_elsewhere == set(main_window._DIALOG_ONLY_KEYS)
+
+
+def test_playlist_details_show_downloaded_and_estimated_total(make_window):
+    from dlqueue import Job, PlaylistSizeTracker
+    from widgets import job_size_text, playlist_summary
+
+    w = make_window()
+    tracker = PlaylistSizeTracker(
+        durations=[60, 60, 60], estimates=[600, 600, 600], completed={1: 500}
+    )
+    tracker.note_current(2, 250, 500)
+    job = Job(
+        id=992,
+        url="https://x/pl",
+        output_dir="out",
+        options={"playlist": True},
+        status=JobStatus.RUNNING,
+        index=2,
+        total=3,
+        downloaded_bytes=250,
+        total_bytes=500,
+        playlist_size=tracker,
+    )
+    # Size column stays current-item only; the playlist total is in details.
+    assert job_size_text(job) == "250 B / 500 B"
+    assert playlist_summary(job) == "Downloading item 2 of 3  •  Playlist: 750 B / ~1.6 KB"
+    w._queue.adopt_jobs([job])
+    w._queue_table.update_from_job(job)
+    w._refresh_details()
+    assert "Playlist: 750 B / ~1.6 KB" in w._details_lbl.text()
+
+
+def test_scheduled_new_download_and_queue_actions(make_window, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from dlqueue import Schedule
+
+    started = []
+    monkeypatch.setattr(ytcore, "download", lambda url, out, **kw: started.append(url) or 0)
+    w = make_window()
+    w._set_pending_schedule(Schedule.once(datetime.now() + timedelta(hours=2)))
+    assert "Scheduled:" in w._schedule_btn.text()
+    w._url_input.setText("https://youtu.be/later")
+    w._add_download()
+    job = w._queue.jobs[0]
+    assert job.status is JobStatus.SCHEDULED and started == []
+    assert w._pending_schedule is None and w._schedule_btn.text() == "Schedule..."
+    assert "Scheduled: 1" in w._summary_lbl.text()
+    row = w._queue_table._rows[job.id]
+    assert "SCHEDULED" in row.text(2)
+    actions = w._queue_table.actions_for([job])
+    assert {"schedule", "start_now", "cancel_schedule"} <= set(actions)
+    # Cancel Schedule parks it On hold; Start Now from scheduled runs it.
+    w._cancel_schedule_job(job.id)
+    assert job.status is JobStatus.HELD and job.schedule is None
+    assert w._queue.schedule_job(job.id, Schedule.once(datetime.now() + timedelta(hours=1)))
+    w._start_now_job(job.id)
+    assert _wait(lambda: job.status is JobStatus.DONE)
+    assert started == ["https://youtu.be/later"] and job.schedule is None
+
+
+def test_scheduled_job_blocks_when_finished_power_action(make_window, monkeypatch):
+    from datetime import datetime, timedelta
+
+    import power
+    from dlqueue import Schedule
+
+    calls = []
+    monkeypatch.setattr(power, "run", lambda action: (calls.append(action) or (True, "")))
+    w = make_window()
+    monkeypatch.setattr(w, "_confirm_power_action", lambda action: True)
+    idx = w._after_cb.findData(power.SHUTDOWN)
+    if idx < 0:
+        pytest.skip("shutdown is not offered on this system")
+    job = w._queue.add(
+        "https://youtu.be/later",
+        "out",
+        schedule=Schedule.once(datetime.now() + timedelta(hours=2)),
+    )
+    w._queue_table.update_from_job(job)
+    w._after_cb.setCurrentIndex(idx)
+    w._update_counters()
+    assert calls == []  # must not power off before the scheduled job runs
+    w._start_now_job(job.id)
+    assert _wait(lambda: job.status is JobStatus.DONE)
+    assert _wait(lambda: calls == [power.SHUTDOWN])
+
+
+def test_quality_change_recalculates_playlist_estimate(make_window):
+    from dlqueue import Job, PlaylistSizeTracker
+
+    w = make_window()
+    tracker = PlaylistSizeTracker(durations=[100, 100], estimates=[1000, 1000])
+    job = Job(
+        id=993,
+        url="https://x/pl",
+        output_dir="out",
+        options={"playlist": True, "max_height": 1080, "audio_only": False},
+        status=JobStatus.SCHEDULED,
+        total=2,
+        playlist_size=tracker,
+    )
+    from datetime import datetime, timedelta
+
+    from dlqueue import Schedule
+
+    job.schedule = Schedule.once(datetime.now() + timedelta(hours=1))
+    w._queue.adopt_jobs([job])
+    w._queue_table.update_from_job(job)
+    w._job_info[job.id] = ytcore.MediaInfo(
+        title="pl",
+        uploader=None,
+        is_playlist=True,
+        count=2,
+        qualities=[ytcore.Quality(1080, 30, 900), ytcore.Quality(720, 30, 450)],
+        probed_duration=100,
+        best_audio_filesize=100,
+    )
+    w._apply_job_options(job, {"audio_only": False, "max_height": 720, "manual_format": None})
+    assert tracker.estimates == [550, 550]
+    # No probed info: stale estimate is dropped, not shown.
+    w._job_info.pop(job.id)
+    w._apply_job_options(job, {"audio_only": False, "max_height": 1080, "manual_format": None})
+    assert tracker.estimates == [None, None]
+    assert tracker.estimated_total(2) is None

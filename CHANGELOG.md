@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 2.1.0 - 2026-12-19
+
+- Playlist jobs now keep a downloaded / estimated-total size in the details under the queue (for example `Playlist: 1.8 GB / ~5.2 GB`) while the Size column stays current-item only. Fetch Info stays fast: the initial total is estimated from the selected items' durations and the one probed item at the chosen quality/format (192 kbps output for audio-only), then refined with real item sizes as downloads start and finish. The estimate survives restarts and is recalculated or dropped when quality/format/audio changes.
+- Added full download scheduling: start once at a date/time, or download only inside a repeating daily window (including windows crossing midnight such as 23:00–07:00). Scheduled jobs pause at the window end and resume in the next window; manual pause/hold is respected, Start Now clears the schedule, and schedules survive restarts. The app must stay open or minimized for schedules to fire.
+- The Windows build workflow can now publish a GitHub Release with `YTDownloader.exe` plus a SHA-256 checksum when a `v*` tag is pushed or a release tag is entered on manual dispatch; artifact-only builds remain available.
+
+### Earlier unreleased work included in this release
+
 - Hardened settings validation for audio format, naming preset, and cookie browser choices.
 - Restricted settings, jobs, presets, and log files to owner-only permissions on POSIX systems.
 - Made proxy handling fail closed when a proxy URL is malformed or unsupported.

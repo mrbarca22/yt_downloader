@@ -14,6 +14,7 @@ TOOLTIPS: dict[str, str] = {
     "update_btn": "Upgrade yt-dlp to the latest version using pip.",
     "quality_cb": "Maximum video resolution to download (Best Available picks the highest quality). Used only when Format is set to Auto.",
     "format_cb": "Optional exact format from Fetch Info; an exact format wins over Quality, so choose Auto to use the Quality setting.",
+    "schedule_btn": "Schedule the next download once at a date/time or inside a repeating daily window. The app must stay open or minimized.",
     "audio_fmt_cb": "Output audio format when 'Audio Only' is checked (requires ffmpeg).",
     "items_input": "Optional playlist item range, e.g. '1-5,8,10-12'. Leave empty for all items.",
     "workers_spin": "Number of simultaneous downloads running in parallel (1–8).",
@@ -89,7 +90,9 @@ def get_help_dialog_content() -> dict:
                 <h3>3. Batch Import (Multiple Links)</h3>
                 <p>Click <b>Batch...</b> next to the URL bar, paste multiple URLs (one per line) or load a <code>.txt</code> file, then click <b>+ Queue All</b> to download them in parallel.</p>
 
-                <h3>4. Trim / Clip a Video</h3>
+                <h3>4. Schedule Downloads</h3>
+                <p>Use <b>Schedule...</b> before adding a download, or right-click a queued download and choose <b>Schedule...</b>. You can start once at a date/time or download only inside a repeating daily window (windows may cross midnight, such as 23:00–07:00). At the window end, scheduled downloads pause and resume in the next window. <b>Start Now</b> clears the schedule; pausing by hand stops auto-resume until you start or reschedule it. The app must stay open or minimized — schedules do not wake the computer. Playlist details show downloaded size against an estimated playlist total (~), refined as items finish.</p>
+                <h3>5. Trim / Clip a Video</h3>
                 <p>To download only a specific segment, enter <b>Start</b> and <b>End</b> times (e.g. <code>00:30</code> to <code>02:15</code> or <code>1:05:00</code>). Leave them blank to download the full video.</p>
                 </div>
                 """,

@@ -5,8 +5,8 @@ YT Downloader is a desktop application for downloading videos, playlists, albums
 ## Highlights
 
 - Download single videos, playlists, albums, batches, and selected playlist items from yt-dlp-supported sites
-- Manage downloads in a queue with pause, resume, retry, cancel, and restore support
-- See per-item progress, downloaded/total size, speed, and ETA
+- Manage downloads in a queue with pause, resume, retry, cancel, restore, and scheduling support
+- See per-item progress, downloaded/total size, speed, ETA, and an estimated playlist total
 - Choose video quality, pick an exact format after Fetch Info, or extract audio as MP3, M4A, or Opus
 - Download subtitles and thumbnails
 - Use SponsorBlock, filename templates, presets, download archives, and rate limits
@@ -33,7 +33,18 @@ This design keeps the window responsive while downloads run. If the app is close
 
 The queue is the main control center for active work. Each row shows the job title, status, progress bar, downloaded/total size, speed, ETA, playlist position, and output folder.
 
-Jobs can be paused, resumed, retried, cancelled, removed, renamed, or held for later. Playlist jobs also show the current item so long downloads are easier to follow. Tick **Add paused** to stage downloads without starting them (they wait On hold until you Start them); while a job has not started yet, its quality and format can still be changed. Removing a playlist job from the queue (or clearing it once finished) also frees its items, so re-adding the same playlist offers them again instead of claiming they are already queued.
+Jobs can be paused, resumed, retried, cancelled, removed, renamed, held for later, or scheduled. Playlist jobs also show the current item so long downloads are easier to follow. Tick **Add paused** to stage downloads without starting them (they wait On hold until you Start them); while a job has not started yet, its quality and format can still be changed. Removing a playlist job from the queue (or clearing it once finished) also frees its items, so re-adding the same playlist offers them again instead of claiming they are already queued.
+
+For playlist jobs, the **Size** column always shows the current item, while the details under the queue keep the playlist total visible, for example `Downloading item 3 of 10 • Playlist: 1.8 GB / ~5.2 GB`. Fetch Info stays fast by probing only the first usable item: the initial total is estimated from the selected items' durations and that item's size at the chosen quality or exact format (audio-only uses the 192 kbps output rate). Real item sizes replace estimates as downloads start and finish, so the total gets more accurate and never disappears. If there is no basis for an estimate, only downloaded-so-far is shown.
+
+## Scheduling
+
+Use **Schedule...** in the options strip before adding a download, or right-click a queued download (or use its action-bar buttons) to **Schedule... / Reschedule...**, **Start Now**, or **Cancel Schedule**.
+
+- **Start once:** pick a date and time; overdue jobs start when the app is next opened.
+- **Daily window:** pick a start and end time, including windows crossing midnight such as 23:00–07:00. Jobs run only inside the window, pause at the end, and resume in the next window.
+- Pausing or holding a scheduled job by hand is respected: it will not auto-resume until you Start Now (which clears the schedule) or reschedule it. The parallel-download limit and queue order still apply, and the **When finished** power action waits for scheduled jobs.
+- Schedules are saved with unfinished jobs and survive restarts, but the app must stay open or minimized for them to fire. YT Downloader does not wake a sleeping or powered-off computer.
 
 ## Formats and post-processing
 
@@ -115,13 +126,17 @@ PyInstaller does not cross-compile, so the Windows `.exe` must be built on Windo
 
 This repository includes a workflow at `.github/workflows/build-windows.yml`.
 
+For a normal build:
+
 1. Open the repository on GitHub.
 2. Go to **Actions**.
 3. Select **Build Windows executable**.
-4. Click **Run workflow**.
+4. Click **Run workflow** and leave the release tag empty.
 5. When the run finishes, download the **YTDownloader-windows** artifact.
 
-The artifact contains `YTDownloader.exe`.
+The artifact contains `YTDownloader.exe` and `YTDownloader.exe.sha256`.
+
+To publish a GitHub Release, either push a version tag such as `v2.1.0`, or run the workflow manually and enter that tag. The workflow builds the executable on Windows, creates its SHA-256 checksum, and publishes both files on the release with notes taken from `CHANGELOG.md`. Only the release job receives `contents: write` permission; the build job is read-only.
 
 ### Local Windows build
 

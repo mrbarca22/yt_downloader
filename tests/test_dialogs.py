@@ -357,3 +357,33 @@ def test_ffmpeg_path_is_saved_in_values_and_reset_clears_it(make_dialog):
     for key, (_get, setter) in dlg._bindings().items():
         setter(settings.default_settings()[key])
     assert dlg.values()["ffmpeg_path"] == ""
+
+
+# ----- ScheduleDialog -----
+def test_schedule_dialog_once_daily_and_clear():
+    from datetime import datetime
+
+    from PySide6.QtCore import QDateTime, QTime
+
+    from dialogs import ScheduleDialog
+    from dlqueue import Schedule
+
+    app = QApplication.instance() or QApplication([])
+    dlg = ScheduleDialog(None, now=datetime(2026, 1, 1, 12, 0))
+    dlg._once_edit.setDateTime(QDateTime(2026, 1, 2, 2, 0, 0))
+    assert dlg.schedule() == Schedule.once(datetime(2026, 1, 2, 2, 0))
+
+    dlg._daily_radio.setChecked(True)
+    dlg._window_start.setTime(QTime(23, 0))
+    dlg._window_end.setTime(QTime(7, 0))
+    assert dlg.schedule() == Schedule.daily("23:00", "07:00")
+    assert not dlg._once_edit.isEnabled() and dlg._window_start.isEnabled()
+
+    existing = Schedule.daily("02:00", "07:00")
+    dlg2 = ScheduleDialog(None, existing, allow_clear=True)
+    assert dlg2._daily_radio.isChecked()
+    dlg2._clear()
+    assert dlg2.cleared and dlg2.schedule() is None
+    dlg.deleteLater()
+    dlg2.deleteLater()
+    app.processEvents()

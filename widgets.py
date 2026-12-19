@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 )
 
 import ytcore
-from dlqueue import Job, JobStatus
+from dlqueue import Job, JobStatus, schedule_summary
 from settings import DEFAULT_OUTPUT_DIR
 from theme import TABLE_COLORS, normalize_theme, progress_fill, status_style
 from ytcore import compress_indices_to_spec, parse_indices_spec
@@ -258,29 +258,58 @@ _STATUS_ICONS = {
     JobStatus.RUNNING: "↓",
     JobStatus.PAUSED: "❚❚",
     JobStatus.HELD: "⊘",
+    JobStatus.SCHEDULED: "◷",
     JobStatus.DONE: "✓",
     JobStatus.FAILED: "✕",
     JobStatus.CANCELLED: "■",
 }
 
 
+def playlist_size_text(job: Job) -> str:
+    """'Playlist: downloaded / ~estimated total' for the details under the queue.
+
+    The Size column remains current-item only. With no estimate basis this
+    shows downloaded-so-far only, never an invented total.
+    """
+    tracker = job.playlist_size
+    if tracker is None:
+        return ""
+    downloaded = tracker.downloaded_so_far()
+    total = tracker.estimated_total(job.total)
+    downloaded_text = human_size(downloaded) if downloaded else "0 B"
+    if total:
+        # No "~" once every item has settled at a real size.
+        settled = len(tracker.completed) >= max(tracker.count, job.total or 0)
+        return f"Playlist: {downloaded_text} / {'' if settled else '~'}{human_size(total)}"
+    if downloaded:
+        return f"Playlist downloaded: {downloaded_text}"
+    return ""
+
+
 def playlist_summary(job: Job) -> str:
-    """'Downloading item 2 of 5  •  1 done  •  3 left' (+ current item title) for playlist jobs."""
-    total = job.total or 0
+    """Playlist position plus downloaded/estimated-total size, when known."""
+    total = job.total or (job.playlist_size.count if job.playlist_size else 0)
     if total < 2:
         return ""
+    size_text = playlist_size_text(job)
     if job.status is JobStatus.DONE:
-        return f"✓ All {total} items downloaded"
+        text = f"✓ All {total} items downloaded"
+        return f"{text}  •  {size_text}" if size_text else text
     idx = min(max(job.index or 0, 0), total)
     if idx == 0:
-        return f"{total} items in this playlist"
+        text = f"{total} items in this playlist"
+        return f"{text}  •  {size_text}" if size_text else text
     verb = {
         JobStatus.RUNNING: "Downloading item",
         JobStatus.PAUSED: "Paused at item",
+        JobStatus.SCHEDULED: "Scheduled at item",
         JobStatus.FAILED: "Stopped at item",
         JobStatus.CANCELLED: "Stopped at item",
     }.get(job.status, "Item")
-    text = f"{verb} {idx} of {total}  •  {idx - 1} done  •  {total - idx} left"
+    if size_text:
+        text = f"{verb} {idx} of {total}  •  {size_text}"
+    else:
+        text = f"{verb} {idx} of {total}  •  {idx - 1} done  •  {total - idx} left"
     current = job.item_title or job.title
     if current:
         text += f"\n▶  {current if len(current) <= 90 else current[:87] + '...'}"
@@ -307,6 +336,11 @@ def job_details(job: Job) -> str:
         if job.stage:
             parts.append(job.stage)
         parts.extend(s for s in (job_size_text(job), human_speed(job.speed), human_eta(job.eta)) if s)
+    elif job.status is JobStatus.SCHEDULED and job.stage:
+        parts.append(job.stage)
+    if job.schedule is not None and job.status not in (JobStatus.SCHEDULED,):
+        label = "Schedule on hold" if job.schedule_manual_pause else "Schedule"
+        parts.append(f"{label}: {schedule_summary(job.schedule)}")
     custom = job.options.get("custom_filename")
     if custom:
         parts.append(f"File name: {custom}")
@@ -377,6 +411,9 @@ class QueueTable(QTreeWidget):
     split_requested = Signal(int)
     hold_requested = Signal(int)
     release_requested = Signal(int)
+    schedule_requested = Signal(int)
+    start_now_requested = Signal(int)
+    cancel_schedule_requested = Signal(int)
     rows_changed = Signal()  # the selected row changed or rows were removed (for the action bar)
     output_requested = Signal()
     selection_changed = Signal()
@@ -462,7 +499,7 @@ class QueueTable(QTreeWidget):
         label, fg, _bg = status_style(job.status, self._theme)
         row.setText(2, f"{icon}  {label}".strip())
         row.setForeground(2, QColor(fg))
-        row.setToolTip(2, job.error or "")
+        row.setToolTip(2, job.error or job.stage or "")
         row.setData(3, _ROLE_PCT, float(job.progress))
         row.setData(3, _ROLE_FILL, progress_fill(job.status))
         running = job.status is JobStatus.RUNNING
@@ -512,7 +549,13 @@ class QueueTable(QTreeWidget):
         if not jobs:
             return acts
         active = (JobStatus.RUNNING, JobStatus.PENDING)
-        idle_states = (JobStatus.PENDING, JobStatus.PAUSED, JobStatus.FAILED, JobStatus.CANCELLED)
+        idle_states = (
+            JobStatus.PENDING,
+            JobStatus.PAUSED,
+            JobStatus.SCHEDULED,
+            JobStatus.FAILED,
+            JobStatus.CANCELLED,
+        )
 
         def add(key: str, text: str, statuses: tuple[JobStatus, ...], signal: Signal) -> None:
             ids = [j.id for j in jobs if j.status in statuses]
@@ -520,11 +563,37 @@ class QueueTable(QTreeWidget):
                 acts[key] = (text, lambda: [signal.emit(i) for i in ids])
 
         add("pause", "Pause", active, self.pause_requested)
-        add("resume", "Resume", (JobStatus.PAUSED,), self.resume_requested)
-        add("cancel", "Cancel", (*active, JobStatus.PAUSED), self.cancel_requested)
+        # Plain Resume only for unscheduled paused jobs; a manually paused
+        # scheduled job gets Start Now / Schedule instead (see below).
+        resume_ids = [j.id for j in jobs if j.status is JobStatus.PAUSED and j.schedule is None]
+        if resume_ids:
+            acts["resume"] = ("Resume", lambda: [self.resume_requested.emit(i) for i in resume_ids])
+        add(
+            "cancel",
+            "Cancel",
+            (*active, JobStatus.PAUSED, JobStatus.SCHEDULED),
+            self.cancel_requested,
+        )
         add("retry", "Retry", (JobStatus.FAILED, JobStatus.CANCELLED), self.retry_requested)
         add("hold", "Hold", idle_states, self.hold_requested)
         add("release", "Start", (JobStatus.HELD,), self.release_requested)
+        start_now_ids = [
+            j.id
+            for j in jobs
+            if j.status is JobStatus.SCHEDULED
+            or (j.status is JobStatus.PAUSED and j.schedule is not None)
+        ]
+        if start_now_ids:
+            acts["start_now"] = (
+                "Start Now",
+                lambda: [self.start_now_requested.emit(i) for i in start_now_ids],
+            )
+        cancel_schedule_ids = [j.id for j in jobs if j.schedule is not None]
+        if cancel_schedule_ids:
+            acts["cancel_schedule"] = (
+                "Cancel Schedule",
+                lambda: [self.cancel_schedule_requested.emit(i) for i in cancel_schedule_ids],
+            )
 
         first = jobs[0]
         single = len(jobs) == 1
@@ -539,13 +608,16 @@ class QueueTable(QTreeWidget):
             acts["split"] = ("Split Playlist (one download per video)", lambda: self.split_requested.emit(first.id))
         if single and editable:
             acts["options"] = ("Select Quality / Subtitles...", lambda: self.options_requested.emit(first.id))
+        if single and first.status is not JobStatus.DONE:
+            label = "Reschedule..." if first.schedule is not None else "Schedule..."
+            acts["schedule"] = (label, lambda: self.schedule_requested.emit(first.id))
         acts["folder"] = ("Open Folder", lambda: open_folder(first.output_dir))
         acts["copy"] = ("Copy URL", lambda: QApplication.clipboard().setText("\n".join(j.url for j in jobs)))
         return acts
 
     _MENU_ORDER = (
-        ("pause", "resume", "cancel", "retry", "hold", "release"),
-        ("output", "remove"),
+        ("pause", "resume", "start_now", "cancel", "retry", "hold", "release"),
+        ("schedule", "cancel_schedule", "output", "remove"),
         ("rename", "split", "options", "folder", "copy"),
     )
 
@@ -582,11 +654,21 @@ class JobActionBar(QWidget):
         (("options",), "Quality / Subtitles..."),
         (("rename",), "File Name..."),
         (("split",), "Split Playlist"),
-        (("hold", "release"), "Hold"),
+        (("start_now", "release", "hold"), "Hold"),
+        (("schedule",), "Schedule..."),
+        (("cancel_schedule",), "Cancel Schedule"),
         (("folder",), "Open Folder"),
         (("remove",), "Remove"),
     )
-    _LABELS = {"pause": "Pause", "resume": "Resume", "hold": "Hold", "release": "Start"}
+    _LABELS = {
+        "pause": "Pause",
+        "resume": "Resume",
+        "hold": "Hold",
+        "release": "Start",
+        "start_now": "Start Now",
+        "schedule": "Schedule...",
+        "cancel_schedule": "Cancel Schedule",
+    }
 
     def __init__(self, table: QueueTable) -> None:
         super().__init__()
@@ -619,7 +701,9 @@ class JobActionBar(QWidget):
             key = next((k for k in keys if k in acts), None)
             btn = self._buttons[i]
             btn.setEnabled(key is not None)
-            btn.setText(self._LABELS.get(key, default) if key else default)
+            btn.setText(
+                acts[key][0] if key == "schedule" else (self._LABELS.get(key, default) if key else default)
+            )
             self._callbacks[i] = acts[key][1] if key else None
 
 

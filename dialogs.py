@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QDateTime, QEvent, QObject, QSize, Qt, QTime, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QDateTimeEdit,
     QDialog,
     QFileDialog,
     QFormLayout,
@@ -22,10 +24,12 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QRadioButton,
     QScrollArea,
     QSpinBox,
     QTabWidget,
     QTextBrowser,
+    QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -33,6 +37,7 @@ from PySide6.QtWidgets import (
 import help_content
 import presets
 import ytcore
+from dlqueue import Schedule
 from settings import (
     DEFAULT_OUTPUT_DIR,
     LOG_FILE,
@@ -409,6 +414,137 @@ class LogViewerDialog(QDialog):
             self._load_log()
         except OSError as exc:
             QMessageBox.warning(self, "Clear Log Failed", f"Could not clear log file:\n{exc}")
+
+class ScheduleDialog(QDialog):
+    """Pick a one-off start date/time or a repeating daily download window."""
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        schedule: Schedule | None = None,
+        *,
+        allow_clear: bool = False,
+        now: datetime | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Schedule Download — YT Downloader")
+        self.setMinimumWidth(430)
+        self._cleared = False
+        now = now or datetime.now()
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(12)
+
+        head = QLabel("When may this download run?")
+        head.setObjectName("SectionTitle")
+        root.addWidget(head)
+
+        self._once_radio = QRadioButton("Start once at:")
+        self._once_edit = QDateTimeEdit()
+        self._once_edit.setDisplayFormat("yyyy-MM-dd HH:mm")
+        self._once_edit.setCalendarPopup(True)
+        default_once = (now + timedelta(hours=1)).replace(second=0, microsecond=0)
+        self._once_edit.setDateTime(QDateTime(default_once))
+        once_row = QHBoxLayout()
+        once_row.addWidget(self._once_radio)
+        once_row.addWidget(self._once_edit, 1)
+        root.addLayout(once_row)
+
+        self._daily_radio = QRadioButton("Every day between:")
+        self._window_start = QTimeEdit(QTime(2, 0))
+        self._window_end = QTimeEdit(QTime(7, 0))
+        for edit in (self._window_start, self._window_end):
+            edit.setDisplayFormat("HH:mm")
+        daily_row = QHBoxLayout()
+        daily_row.addWidget(self._daily_radio)
+        daily_row.addWidget(self._window_start)
+        daily_row.addWidget(QLabel("and"))
+        daily_row.addWidget(self._window_end)
+        daily_row.addStretch(1)
+        root.addLayout(daily_row)
+
+        note = QLabel(
+            "A daily window may cross midnight (for example 23:00–07:00). "
+            "At the window end, running scheduled downloads pause and resume in the next window. "
+            "The app must stay open or minimized for schedules to fire; it does not wake the computer."
+        )
+        note.setObjectName("Dim")
+        note.setWordWrap(True)
+        root.addWidget(note)
+
+        if schedule is not None and schedule.mode == "daily":
+            self._daily_radio.setChecked(True)
+            self._window_start.setTime(QTime.fromString(schedule.window_start or "02:00", "HH:mm"))
+            self._window_end.setTime(QTime.fromString(schedule.window_end or "07:00", "HH:mm"))
+        else:
+            self._once_radio.setChecked(True)
+            if schedule is not None and schedule.start_at is not None:
+                self._once_edit.setDateTime(QDateTime(schedule.start_at))
+        self._sync_enabled()
+        self._once_radio.toggled.connect(self._sync_enabled)
+        self._daily_radio.toggled.connect(self._sync_enabled)
+
+        btn_row = QHBoxLayout()
+        if allow_clear and schedule is not None:
+            clear_btn = QPushButton("No Schedule")
+            clear_btn.setObjectName("SmallBtn")
+            clear_btn.clicked.connect(self._clear)
+            btn_row.addWidget(clear_btn)
+        btn_row.addStretch()
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(cancel_btn)
+        ok_btn = QPushButton("OK")
+        ok_btn.setObjectName("Primary")
+        ok_btn.setDefault(True)
+        ok_btn.clicked.connect(self.accept)
+        btn_row.addWidget(ok_btn)
+        root.addLayout(btn_row)
+
+    def _sync_enabled(self, *_args: object) -> None:
+        self._once_edit.setEnabled(self._once_radio.isChecked())
+        daily = self._daily_radio.isChecked()
+        self._window_start.setEnabled(daily)
+        self._window_end.setEnabled(daily)
+
+    def _clear(self) -> None:
+        self._cleared = True
+        super().accept()
+
+    @property
+    def cleared(self) -> bool:
+        return self._cleared
+
+    def schedule(self) -> Schedule | None:
+        if self._cleared:
+            return None
+        if self._daily_radio.isChecked():
+            return Schedule.daily(
+                self._window_start.time().toString("HH:mm"),
+                self._window_end.time().toString("HH:mm"),
+            )
+        return Schedule.once(self._once_edit.dateTime().toPython().replace(second=0, microsecond=0))
+
+    def accept(self) -> None:  # noqa: D102 - Qt override
+        if self._daily_radio.isChecked() and self._window_start.time() == self._window_end.time():
+            QMessageBox.warning(
+                self,
+                "Schedule Download",
+                "The daily window cannot start and end at the same time.",
+            )
+            return
+        if self._once_radio.isChecked():
+            start = self._once_edit.dateTime().toPython()
+            if start <= datetime.now():
+                QMessageBox.warning(
+                    self,
+                    "Schedule Download",
+                    "Choose a start date and time in the future, or use Start Now.",
+                )
+                return
+        super().accept()
+
 
 class JobOptionsDialog(QDialog):
     """Quality and subtitle choices for one queued download ("Select Quality / Subtitles...").

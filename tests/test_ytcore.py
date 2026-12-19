@@ -936,3 +936,47 @@ class TestLocalDenoDetection:
             assert found is None or found[1] != str(deno)
         finally:
             ytcore.detect_js_runtime.cache_clear()
+
+
+class TestPlaylistSizeEstimates:
+    def _info(self):
+        return ytcore.MediaInfo(
+            title="pl",
+            uploader=None,
+            is_playlist=True,
+            count=3,
+            qualities=[ytcore.Quality(1080, 30, 900), ytcore.Quality(720, 30, 450)],
+            formats=[
+                ytcore.FormatOption("137", "mp4", 1080, 30, "avc1", "none", 900, has_audio=False),
+                ytcore.FormatOption("18", "mp4", 360, 30, "avc1", "mp4a", 300, has_audio=True),
+            ],
+            probed_duration=100,
+            best_audio_filesize=100,
+        )
+
+    def test_quality_estimate_uses_probed_rate_and_average_duration(self):
+        estimates = ytcore.estimate_playlist_item_bytes(
+            self._info(), [100, 200, None], max_height=720
+        )
+        # (450 video + 100 audio) / 100s = 5.5 B/s; unknown uses 150s average.
+        assert estimates == [550, 1100, 825]
+
+    def test_exact_format_and_best_and_audio_estimates(self):
+        info = self._info()
+        assert ytcore.estimate_playlist_item_bytes(
+            info, [100], manual_format="137+bestaudio/best"
+        ) == [1000]
+        assert ytcore.estimate_playlist_item_bytes(info, [100], manual_format="18") == [300]
+        assert ytcore.estimate_playlist_item_bytes(info, [100]) == [1000]  # Best = 1080p + audio
+        assert ytcore.estimate_playlist_item_bytes(info, [100, None], audio_only=True) == [
+            2_400_000,
+            2_400_000,
+        ]
+
+    def test_no_basis_means_no_invented_estimate(self):
+        info = ytcore.MediaInfo(title="pl", uploader=None, is_playlist=True, count=2, qualities=[])
+        assert ytcore.estimate_playlist_item_bytes(info, [100, 100]) == [None, None]
+        assert ytcore.estimate_playlist_item_bytes(self._info(), [None, None], max_height=720) == [
+            550,
+            550,
+        ]  # probed duration is the average fallback
