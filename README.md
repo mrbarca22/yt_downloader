@@ -1,6 +1,24 @@
 # YT Downloader
 
+[![Latest release](https://img.shields.io/github/v/release/mrbarca22/yt_downloader)](https://github.com/mrbarca22/yt_downloader/releases/latest)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 YT Downloader is a desktop application for downloading videos, playlists, albums, and audio from sites supported by yt-dlp with a clean graphical interface. It is built with **PySide6** and powered by **yt-dlp**, with a focus on queue management, format control, reliability, and everyday usability.
+
+## Download
+
+**Windows:** download [`YTDownloader.exe`](https://github.com/mrbarca22/yt_downloader/releases/latest/download/YTDownloader.exe) from the [latest release](https://github.com/mrbarca22/yt_downloader/releases/latest) and run it — Python is not required.
+
+The executable is not code-signed, so Windows SmartScreen may warn before the first run. You can verify the download against the `YTDownloader.exe.sha256` checksum published with each release.
+
+![YT Downloader main window with a running playlist, a scheduled download, and the estimated playlist total](docs/screenshots/main-window.png)
+
+*The queue shows per-item size, speed, and ETA, while the details under the queue keep the estimated playlist total visible.*
+
+![Schedule dialog with a daily 02:00–07:00 download window](docs/screenshots/schedule-dialog.png)
+
+*Schedule a download once, or let it run only inside a repeating daily window.*
 
 ## Highlights
 
@@ -216,4 +234,4 @@ Check the in-app log viewer for yt-dlp and ffmpeg messages. Large playlists, thr
 
 ## License
 
-No license has been selected for this project yet.
+YT Downloader is released under the [MIT License](LICENSE).
