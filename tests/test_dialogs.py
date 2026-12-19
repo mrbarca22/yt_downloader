@@ -364,18 +364,21 @@ def test_schedule_dialog_once_daily_and_clear():
     from datetime import datetime
 
     from PySide6.QtCore import QDate, QTime
-    from PySide6.QtWidgets import QDateEdit, QTimeEdit
+    from PySide6.QtWidgets import QDateEdit
 
     from dialogs import ScheduleDialog
     from dlqueue import Schedule
+    from widgets import TimeBox
 
     app = QApplication.instance() or QApplication([])
     dlg = ScheduleDialog(None, now=datetime(2026, 1, 1, 12, 0))
     # Separate date and time boxes, defaulting to now + 1 hour.
     assert isinstance(dlg._once_date, QDateEdit) and dlg._once_date.calendarPopup()
-    assert isinstance(dlg._once_time, QTimeEdit)
+    assert isinstance(dlg._once_time, TimeBox)
     assert dlg._once_date.displayFormat() == "yyyy-MM-dd"
-    assert dlg._once_time.displayFormat() == "HH:mm"
+    # Default 13:00 shows as 01:00 PM in the 12-hour box.
+    assert dlg._once_time._hour.value() == 1
+    assert dlg._once_time._ampm.currentText() == "PM"
     assert dlg.schedule() == Schedule.once(datetime(2026, 1, 1, 13, 0))
 
     dlg._once_date.setDate(QDate(2026, 1, 2))
@@ -396,6 +399,67 @@ def test_schedule_dialog_once_daily_and_clear():
     assert dlg2.cleared and dlg2.schedule() is None
     dlg.deleteLater()
     dlg2.deleteLater()
+    app.processEvents()
+
+
+def test_time_box_conversions_and_steppers():
+    from PySide6.QtCore import QTime
+
+    from widgets import TimeBox
+
+    app = QApplication.instance() or QApplication([])
+    box = TimeBox()
+    for hour, minute, shown in [
+        (0, 0, (12, 0, "AM")),
+        (12, 0, (12, 0, "PM")),
+        (0, 30, (12, 30, "AM")),
+        (13, 5, (1, 5, "PM")),
+        (23, 59, (11, 59, "PM")),
+        (2, 0, (2, 0, "AM")),
+    ]:
+        box.setTime(QTime(hour, minute))
+        assert (box._hour.value(), box._minute.value(), box._ampm.currentText()) == shown
+        assert box.time() == QTime(hour, minute)  # round-trips to 24-hour
+
+    # Hour and minute steppers are independent.
+    box.setTime(QTime(14, 5))
+    box._hour.stepUp()
+    assert box.time() == QTime(15, 5)
+    box._minute.stepDown()
+    assert box.time() == QTime(15, 4)
+    # Wrapping: minute 59 -> 00, hour 12 -> 1 (AM/PM untouched).
+    box.setTime(QTime(12, 59))
+    box._minute.stepUp()
+    box._hour.stepUp()
+    assert box.time() == QTime(13, 0)
+    box.deleteLater()
+    app.processEvents()
+
+
+def test_schedule_dialog_rejects_equal_daily_window(monkeypatch):
+    from datetime import datetime
+
+    from PySide6.QtCore import QTime
+    from PySide6.QtWidgets import QDialog
+
+    import dialogs
+    from dialogs import ScheduleDialog
+
+    app = QApplication.instance() or QApplication([])
+    warnings = []
+    monkeypatch.setattr(
+        dialogs.QMessageBox,
+        "warning",
+        staticmethod(lambda *args: warnings.append(args)),
+    )
+    dlg = ScheduleDialog(None, now=datetime(2026, 1, 1, 12, 0))
+    dlg._daily_radio.setChecked(True)
+    dlg._window_start.setTime(QTime(2, 0))
+    dlg._window_end.setTime(QTime(2, 0))
+    dlg.accept()
+    assert warnings and "same time" in warnings[0][2]
+    assert dlg.result() != QDialog.DialogCode.Accepted
+    dlg.deleteLater()
     app.processEvents()
 
 

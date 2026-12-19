@@ -9,7 +9,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTime, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter
 from PySide6.QtWidgets import (
     QApplication,
@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSizePolicy,
+    QSpinBox,
     QStyle,
     QStyledItemDelegate,
     QStyleOptionViewItem,
@@ -251,6 +252,83 @@ class AutoCloseComboBox(QComboBox):
         except Exception:  # never break opening the popup over a width fit
             pass
         super().showPopup()
+
+
+class _PaddedSpinBox(QSpinBox):
+    """Spin box that always shows two digits (02, 05, 59)."""
+
+    def textFromValue(self, value: int) -> str:  # noqa: N802 - Qt override
+        return f"{value:02d}"
+
+
+class TimeBox(QWidget):
+    """12-hour time picker: separate hour/minute spin boxes plus AM/PM.
+
+    Each part has its own steppers, so hours and minutes adjust
+    independently without first clicking a section (the QTimeEdit
+    behaviour this replaces). The value is exposed as a 24-hour
+    :class:`QTime` via :meth:`time` / :meth:`setTime`.
+    """
+
+    time_changed = Signal(QTime)
+
+    def __init__(self, parent: QWidget | None = None, time: QTime | None = None) -> None:
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+
+        self._hour = _PaddedSpinBox()
+        self._hour.setRange(1, 12)
+        self._hour.setWrapping(True)
+        self._hour.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._hour.setToolTip("Hour (1–12)")
+        self._hour.setFixedWidth(66)
+
+        colon = QLabel(":")
+        colon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self._minute = _PaddedSpinBox()
+        self._minute.setRange(0, 59)
+        self._minute.setWrapping(True)
+        self._minute.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._minute.setToolTip("Minute (0–59)")
+        self._minute.setFixedWidth(66)
+
+        self._ampm = AutoCloseComboBox()
+        self._ampm.addItems(["AM", "PM"])
+        self._ampm.setToolTip("AM or PM")
+        # Wide enough for "PM" plus the theme's combo padding/arrow.
+        self._ampm.setFixedWidth(94)
+
+        layout.addWidget(self._hour)
+        layout.addWidget(colon)
+        layout.addWidget(self._minute)
+        layout.addWidget(self._ampm)
+
+        for widget in (self._hour, self._minute):
+            widget.valueChanged.connect(self._emit_changed)
+        self._ampm.currentIndexChanged.connect(self._emit_changed)
+        self.setTime(time or QTime(12, 0))
+
+    def _emit_changed(self, *_args: object) -> None:
+        self.time_changed.emit(self.time())
+
+    def time(self) -> QTime:
+        """Current value as a 24-hour QTime (12 AM = 00, 12 PM = 12)."""
+        hour = self._hour.value() % 12
+        if self._ampm.currentText() == "PM":
+            hour += 12
+        return QTime(hour, self._minute.value())
+
+    def setTime(self, time: QTime) -> None:  # noqa: N802 - Qt-style API
+        """Show a 24-hour QTime in 12-hour form (14:05 -> 02:05 PM)."""
+        if not time.isValid():
+            time = QTime(0, 0)
+        hour24 = time.hour()
+        self._hour.setValue(hour24 % 12 or 12)
+        self._minute.setValue(time.minute())
+        self._ampm.setCurrentText("PM" if hour24 >= 12 else "AM")
 
 
 _STATUS_ICONS = {

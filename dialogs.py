@@ -29,7 +29,6 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QTabWidget,
     QTextBrowser,
-    QTimeEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -47,7 +46,7 @@ from settings import (
     normalize_sponsorblock_categories,
 )
 from theme import THEMES
-from widgets import AutoCloseComboBox, ElidedLabel, FlowLayout, human_size, open_folder
+from widgets import AutoCloseComboBox, ElidedLabel, FlowLayout, TimeBox, human_size, open_folder
 
 
 class BatchImportDialog(QDialog):
@@ -428,7 +427,7 @@ class ScheduleDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Schedule Download — YT Downloader")
-        self.setMinimumWidth(500)
+        self.setMinimumSize(760, 290)
         self._cleared = False
         now = now or datetime.now()
 
@@ -448,8 +447,9 @@ class ScheduleDialog(QDialog):
         self._once_date.setDisplayFormat("yyyy-MM-dd")
         self._once_date.setCalendarPopup(True)
         self._once_date.setToolTip("Pick a date")
-        self._once_time = QTimeEdit()
-        self._once_time.setToolTip("Pick a time (24-hour)")
+        # Separate hour/minute steppers with AM/PM: each part adjusts on
+        # its own, no clicking a section first.
+        self._once_time = TimeBox()
         default_once = (now + timedelta(hours=1)).replace(second=0, microsecond=0)
         self._once_date.setDate(QDate(default_once.date()))
         self._once_time.setTime(QTime(default_once.hour, default_once.minute))
@@ -458,19 +458,16 @@ class ScheduleDialog(QDialog):
         once_row = QHBoxLayout()
         once_row.addWidget(self._once_radio)
         once_row.addWidget(self._once_date_lbl)
-        once_row.addWidget(self._once_date, 1)
+        self._once_date.setMinimumWidth(150)
+        once_row.addWidget(self._once_date)
         once_row.addWidget(self._once_time_lbl)
         once_row.addWidget(self._once_time)
+        once_row.addStretch(1)
         root.addLayout(once_row)
 
         self._daily_radio = QRadioButton("Every day between:")
-        self._window_start = QTimeEdit(QTime(2, 0))
-        self._window_end = QTimeEdit(QTime(7, 0))
-        for edit in (self._once_time, self._window_start, self._window_end):
-            edit.setDisplayFormat("HH:mm")
-            edit.setWrapping(True)
-            # Steppers adjust minutes first; click the hour to step hours.
-            edit.setCurrentSection(QTimeEdit.Section.MinuteSection)
+        self._window_start = TimeBox(time=QTime(2, 0))
+        self._window_end = TimeBox(time=QTime(7, 0))
         daily_row = QHBoxLayout()
         daily_row.addWidget(self._daily_radio)
         daily_row.addWidget(self._window_start)
@@ -480,7 +477,7 @@ class ScheduleDialog(QDialog):
         root.addLayout(daily_row)
 
         note = QLabel(
-            "A daily window may cross midnight (for example 23:00–07:00). "
+            "A daily window may cross midnight (for example 11:00 PM–7:00 AM). "
             "At the window end, running scheduled downloads pause and resume in the next window. "
             "The app must stay open or minimized for schedules to fire; it does not wake the computer."
         )

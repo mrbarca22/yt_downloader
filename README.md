@@ -59,11 +59,11 @@ The executable is not code-signed, so Windows SmartScreen may warn before the fi
 
 ### Schedule downloads for later
 
-![Schedule dialog with separate date and time boxes for a one-off start, and a daily 02:00–07:00 window below](docs/screenshots/schedule-dialog.png)
+![Schedule dialog with separate date, hour, minute, and AM/PM boxes for a one-off start, and a daily 2:00 AM–7:00 AM window below](docs/screenshots/schedule-dialog.png)
 
-*Start once at a date and time — separate calendar and time boxes — or only inside a repeating daily window such as 02:00–07:00.*
+*Start once at a date and time — separate calendar, hour, minute, and AM/PM boxes, each with its own steppers — or only inside a repeating daily window such as 2:00 AM–7:00 AM.*
 
-- Use **Schedule...** before adding a download, or schedule/reschedule a queued job from its right-click menu or action bar. Daily windows may cross midnight (23:00–07:00): jobs pause at the end of the window and resume in the next one.
+- Use **Schedule...** before adding a download, or schedule/reschedule a queued job from its right-click menu or action bar. Daily windows may cross midnight (11:00 PM–7:00 AM): jobs pause at the end of the window and resume in the next one.
 - Overdue one-off jobs and in-window daily jobs start when the app is next opened. Pausing or holding a scheduled job by hand is respected — it will not auto-resume until you **Start Now** (which clears the schedule) or reschedule it.
 - The app must stay open or minimized for schedules to fire; YT Downloader does not wake a sleeping or powered-off computer.
 
