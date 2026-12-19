@@ -98,6 +98,59 @@ The executable is not code-signed, so Windows SmartScreen may warn before the fi
 - **Batch...** queues many URLs at once, and optional clipboard autofill puts a copied link into the empty URL box when the window is focused — it never starts a download by itself.
 - Pressing **Download** before Fetch Info asks whether to grab the best available quality or fetch info first, so you never download the wrong format by accident.
 
+<details>
+<summary><strong>More screenshots</strong> — Options tab, batch import, presets, naming, tools, and general settings</summary>
+
+### Options tab
+
+![Options tab with save folder, parallel downloads, and thumbnail choices](docs/screenshots/options-tab.png)
+
+*The Options tab: where downloads go, how many run at once, and thumbnail handling.*
+
+Set the save folder (with quick drive shortcuts on Windows/WSL), the parallel-download limit, and whether thumbnails are saved or embedded. The **Advanced** sub-tab adds playlist item ranges, a custom file name, trim/clip times, and subtitle/SponsorBlock toggles for the next download.
+
+### Batch import
+
+![Batch import dialog with several sample URLs and a live URL count](docs/screenshots/batch-import.png)
+
+*Batch... queues many links in one go.*
+
+Paste one URL per line or load a `.txt` file; blank lines, comments, and duplicates are ignored, and the counter shows how many valid links will be queued with the current quality/format options.
+
+### Settings → Presets
+
+![Settings Presets tab with saved preset names and Load, Update, New, Rename, Delete buttons](docs/screenshots/settings-presets.png)
+
+*Named snapshots of your download settings.*
+
+Save setups like "Course downloads" or "Music (MP3)" and recall them in one click. A preset covers folder, formats, subtitles, naming, and SponsorBlock — theme, font size, proxy, and cookies are deliberately left out.
+
+### Settings → Naming
+
+![Settings Naming tab with channel-title naming, playlist numbering, prefix, custom template tokens, and a live preview](docs/screenshots/settings-naming.png)
+
+*Filename templates with a live preview.*
+
+Choose a naming style (title, channel–title, date–title, or a custom yt-dlp template built from token buttons), playlist numbering, per-playlist folders, and a prefix/suffix — the preview shows the exact result before you save.
+
+### Settings → Tools
+
+![Settings Tools tab with yt-dlp update, dependency check, ffmpeg and Deno install buttons, and tool status](docs/screenshots/settings-tools.png)
+
+*Keep the engine and helpers up to date from inside the app.*
+
+Update yt-dlp, check dependencies, install ffmpeg/Deno (SHA-256 verified), view the app log, or point the app at a custom ffmpeg path if automatic detection misses it.
+
+### Settings → General
+
+![Settings General tab with theme, font scale, default folder, parallel workers, audio format, and subtitle defaults](docs/screenshots/settings-general.png)
+
+*Appearance and everyday defaults.*
+
+Pick the theme and font scale with live preview, set the default folder, parallel workers and Fetch Info lookups, the default audio format, subtitle languages, thumbnail defaults, and clipboard autofill.
+
+</details>
+
 ## How it works
 
 YT Downloader separates the interface from the download engine. The GUI collects the URL and options, validates the important settings, and sends each job to a background queue. The queue runs yt-dlp with the selected format, subtitle, proxy, cookie, and post-processing options, then reports progress back to the interface. The window stays responsive while downloads run, and unfinished jobs can be restored after a restart instead of being lost.
