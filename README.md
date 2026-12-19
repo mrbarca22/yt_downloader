@@ -6,6 +6,8 @@
 
 YT Downloader is a desktop application for downloading videos, playlists, albums, and audio from sites supported by yt-dlp with a clean graphical interface. It is built with **PySide6** and powered by **yt-dlp**, with a focus on queue management, format control, reliability, and everyday usability.
 
+[Download](#download) · [Feature tour](#feature-tour) · [Run from source](#run-from-source) · [Troubleshooting](#troubleshooting)
+
 ## Download
 
 **Windows:** download [`YTDownloader.exe`](https://github.com/mrbarca22/yt_downloader/releases/latest/download/YTDownloader.exe) from the [latest release](https://github.com/mrbarca22/yt_downloader/releases/latest) and run it — Python is not required.
@@ -14,11 +16,11 @@ The executable is not code-signed, so Windows SmartScreen may warn before the fi
 
 ![YT Downloader main window with a running playlist, a scheduled download, and the estimated playlist total](docs/screenshots/main-window.png)
 
-*The queue shows per-item size, speed, and ETA, while the details under the queue keep the estimated playlist total visible.*
+*The download queue: a playlist downloading item 3 of 10, a scheduled nightly job, a completed job, and one on hold.*
 
-![Schedule dialog with a daily 02:00–07:00 download window](docs/screenshots/schedule-dialog.png)
-
-*Schedule a download once, or let it run only inside a repeating daily window.*
+- Every job shows status, progress, downloaded/total size, speed, ETA, and playlist position. Pause, resume, retry, cancel, rename, hold, split a playlist into separate jobs, or open the output folder from the action bar or right-click menu.
+- For playlists, the **Size** column always shows the current item, while the details under the queue keep the playlist total visible (`Playlist: 1.7 GB / ~5.3 GB`). The total starts as an estimate from the selected items' durations and gets more accurate as real item sizes arrive — it never disappears mid-download.
+- Tick **Add paused** to stage downloads On hold and start them later, set how many downloads run in parallel, and optionally shut down/sleep when everything finishes. Unfinished jobs are restored next time you open the app.
 
 ## Highlights
 
@@ -33,62 +35,80 @@ The executable is not code-signed, so Windows SmartScreen may warn before the fi
 - Install local ffmpeg and Deno helpers with SHA-256 verification
 - Keep playlist selections between sessions, limit parallel info lookups, and customize the interface with 17 themes and font scaling
 
+## Feature tour
+
+### Pick exactly the playlist items you want
+
+![Playlist tab with ticked items, durations, a range field, and two items already queued](docs/screenshots/playlist-selection.png)
+
+*Fetch Info on a playlist opens the Playlist tab: 5 of 10 items ticked, 2 already queued.*
+
+- Tick items individually, type a range like `3-5,7-8`, filter by title, or use Select All / None / Invert. The header shows how many are selected and their total duration, and **Export...** saves or copies the selected URLs/titles.
+- Your ticks are remembered for the next session. Items already sent to the queue grey out with `✓ queued` so they can't be queued twice; closing the playlist card resets those marks so you can pick from scratch.
+- **Queue Selected** adds the ticked items as one playlist job. Fetch Info stays fast by probing only the first usable item, so quality/format sizes come from that item.
+
+### Quality, exact format, audio, and subtitles
+
+![Quality and subtitles dialog with an exact 1080p format selected over a 720p quality cap and English/Persian subtitles ticked](docs/screenshots/job-options.png)
+
+*Per-job options: quality cap, exact format with size, audio-only output, and subtitle languages.*
+
+- **Fetch Info** fills in the real qualities and exact formats (codec, container, approximate size) for that link. **Quality** is a maximum height; **Format: Auto** follows it, but picking an exact format always wins — above, Quality says 720p yet the exact 1080p format is what will download.
+- The same dialog opens for a queued job (**Quality / Subtitles...**) while it is waiting, paused, held, or scheduled, so you can change your mind without re-adding it. A running job just needs pausing first.
+- **Audio only** extracts MP3, M4A, or Opus instead of video. Tick any subtitle languages the site offers, including auto-generated captions; English/Persian defaults, thumbnail saving/embedding, and extra languages live in **Settings → General**.
+
+### Schedule downloads for later
+
+![Schedule dialog with a daily 02:00–07:00 download window selected](docs/screenshots/schedule-dialog.png)
+
+*Start once at a date/time, or only inside a repeating daily window such as 02:00–07:00.*
+
+- Use **Schedule...** before adding a download, or schedule/reschedule a queued job from its right-click menu or action bar. Daily windows may cross midnight (23:00–07:00): jobs pause at the end of the window and resume in the next one.
+- Overdue one-off jobs and in-window daily jobs start when the app is next opened. Pausing or holding a scheduled job by hand is respected — it will not auto-resume until you **Start Now** (which clears the schedule) or reschedule it.
+- The app must stay open or minimized for schedules to fire; YT Downloader does not wake a sleeping or powered-off computer.
+
+### Cookies, duplicates, and SponsorBlock
+
+![Settings Cookies and Filters tab with browser cookies, download archive, and SponsorBlock categories](docs/screenshots/settings-cookies-filters.png)
+
+*Settings → Cookies & Filters: sign-in cookies, skip-already-downloaded archive, and SponsorBlock.*
+
+- For sign-in checks or age-restricted videos, use cookies from your browser or a `cookies.txt` file (the file wins if both are set). Treat cookie files like passwords and never share them.
+- The download archive remembers finished video IDs, so re-running a playlist skips what you already have.
+- SponsorBlock can remove sponsor/intro/outro and other segments from the file, or only mark them as chapters — pick the categories you care about.
+- **Settings → Presets** saves named snapshots of your download settings (folder, subtitles, naming, SponsorBlock, …) for one-click recall; theme, proxy, and cookies are deliberately not part of a preset.
+
+### Network: proxy, retries, and aria2c
+
+![Settings Network tab with resume, retries, proxy field, speed limit, and aria2c connections](docs/screenshots/settings-network.png)
+
+*Settings → Network: resume partial downloads, retry counts, HTTP/SOCKS5 proxy, speed limit, and aria2c.*
+
+- Route only this app through an HTTP or SOCKS5 proxy (for example a local v2rayN/Nekoray/Clash port); leave it blank for a direct connection. Invalid proxy/cookie settings are rejected with a clear error instead of silently falling back.
+- Partial downloads resume where they left off, with separate retry counts for downloads and fragments, plus an optional speed limit.
+- If aria2c is installed, transfers can use multiple connections. **Settings → Tools** keeps yt-dlp updates, ffmpeg/Deno installation (SHA-256 verified), and dependency checks in one place, and **Settings → Naming** controls filename templates, playlist numbering, and per-playlist folders.
+
+### Themes and everyday touches
+
+![Four of the built-in themes: Graphite Pro, Ivory Pro, Emerald Studio, and Sapphire Light](docs/screenshots/themes.png)
+
+*Four of the 17 built-in themes, dark and light.*
+
+- Pick from 17 themes and scale the font with the **A- / A+** buttons (or in Settings, with live preview) — the layout stays readable from a small window to maximized.
+- **Batch...** queues many URLs at once, and optional clipboard autofill puts a copied link into the empty URL box when the window is focused — it never starts a download by itself.
+- Pressing **Download** before Fetch Info asks whether to grab the best available quality or fetch info first, so you never download the wrong format by accident.
+
 ## How it works
 
-YT Downloader separates the interface from the download engine. The GUI collects the URL and options, validates the important settings, and sends each job to a background queue. The queue runs yt-dlp with the selected format, subtitle, proxy, cookie, and post-processing options, then reports progress back to the interface.
-
-This design keeps the window responsive while downloads run. If the app is closed with unfinished jobs, those jobs can be restored later instead of being lost.
-
-## Download modes
-
-- **Single video:** paste one video URL, fetch its information if needed, choose a format, and start the download.
-- **Playlist:** fetch the playlist, select the items you want, and download them as one queued job.
-- **Batch input:** add multiple URLs when you need to queue several videos at once.
-- **Audio extraction:** download audio-only output as MP3, M4A, or Opus.
-- **Clipboard autofill:** when enabled, a copied YouTube link can fill the empty URL field on startup or when the field receives focus.
-
-## Queue and job control
-
-The queue is the main control center for active work. Each row shows the job title, status, progress bar, downloaded/total size, speed, ETA, playlist position, and output folder.
-
-Jobs can be paused, resumed, retried, cancelled, removed, renamed, held for later, or scheduled. Playlist jobs also show the current item so long downloads are easier to follow. Tick **Add paused** to stage downloads without starting them (they wait On hold until you Start them); while a job has not started yet, its quality and format can still be changed. Removing a playlist job from the queue (or clearing it once finished) also frees its items, so re-adding the same playlist offers them again instead of claiming they are already queued.
-
-For playlist jobs, the **Size** column always shows the current item, while the details under the queue keep the playlist total visible, for example `Downloading item 3 of 10 • Playlist: 1.8 GB / ~5.2 GB`. Fetch Info stays fast by probing only the first usable item: the initial total is estimated from the selected items' durations and that item's size at the chosen quality or exact format (audio-only uses the 192 kbps output rate). Real item sizes replace estimates as downloads start and finish, so the total gets more accurate and never disappears. If there is no basis for an estimate, only downloaded-so-far is shown.
-
-## Scheduling
-
-Use **Schedule...** in the options strip before adding a download, or right-click a queued download (or use its action-bar buttons) to **Schedule... / Reschedule...**, **Start Now**, or **Cancel Schedule**.
-
-- **Start once:** pick a date and time; overdue jobs start when the app is next opened.
-- **Daily window:** pick a start and end time, including windows crossing midnight such as 23:00–07:00. Jobs run only inside the window, pause at the end, and resume in the next window.
-- Pausing or holding a scheduled job by hand is respected: it will not auto-resume until you Start Now (which clears the schedule) or reschedule it. The parallel-download limit and queue order still apply, and the **When finished** power action waits for scheduled jobs.
-- Schedules are saved with unfinished jobs and survive restarts, but the app must stay open or minimized for them to fire. YT Downloader does not wake a sleeping or powered-off computer.
-
-## Formats and post-processing
-
-Before downloading, **Fetch Info** can inspect available formats, subtitles, and playlist entries. This helps you choose quality deliberately instead of relying only on defaults. Pressing **Download** before Fetch Info asks whether to download with the best available quality or fetch the info first. An exact format always wins over the Quality setting; Quality applies when Format is set to Auto.
-
-Post-processing options include audio conversion, subtitle download, thumbnail handling, SponsorBlock actions, filename templates, presets, download archives, and rate limiting. The Settings Tools page keeps yt-dlp updates, ffmpeg installation, Deno installation, and dependency checks together. ffmpeg is used when streams need to be merged or audio needs to be converted.
-
-## Network and access options
-
-Some videos require a signed-in session, age verification, regional access, or a different network route. YT Downloader supports browser cookies, a `cookies.txt` file, and proxy settings for those cases.
-
-Invalid proxy, cookie, and audio settings are rejected early with clear errors instead of silently falling back to unsafe behavior.
+YT Downloader separates the interface from the download engine. The GUI collects the URL and options, validates the important settings, and sends each job to a background queue. The queue runs yt-dlp with the selected format, subtitle, proxy, cookie, and post-processing options, then reports progress back to the interface. The window stays responsive while downloads run, and unfinished jobs can be restored after a restart instead of being lost.
 
 ## Reliability and safety
-
-The app is designed to fail clearly and recover gracefully:
 
 - Settings and saved jobs are written atomically to reduce corruption risk.
 - Sensitive settings and job files use owner-only permissions on POSIX systems.
 - Helper downloads for ffmpeg and Deno require SHA-256 verification.
 - Pause and cancel requests are checked during post-processing, not only during transfer.
 - Download logs are kept per job for troubleshooting.
-
-## Interface
-
-The interface is built for repeated use: a focused URL area, clear download options, a readable queue, per-job details, logs, settings, help content, themes, and font scaling. The goal is to make common downloads fast while keeping advanced controls available when needed.
 
 ## Requirements
 
